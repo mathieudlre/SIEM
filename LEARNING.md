@@ -64,6 +64,22 @@ Les règles Sigma utilisent des noms de champs « bruts » (`CommandLine`, `Imag
 - Spécification : https://github.com/SigmaHQ/sigma-specification
 - Règles communautaires : https://github.com/SigmaHQ/sigma
 
+### Ce qu'on a appris en phase 2
+
+**Le logsource est un filtre, pas une décoration.** Une règle `product: linux, category: process_creation` ne doit être comparée qu'aux lancements de processus Linux. Le moteur calcule le logsource de chaque événement à partir de ses champs ECS (`rules/mappings/logsources.yml`), puis ignore les règles incompatibles. Sans ce filtre, une règle risque de se déclencher sur un événement qui n'a rien à voir, pour peu qu'il ait un champ du même nom. Exemple : un échec PAM vu par auditd ne déclenche pas la règle « échec SSH », qui porte sur `service: auth`.
+
+**Le mapping se fait une seule fois, au chargement.** Le pipeline (`rules/mappings/ecs.yml`) réécrit les règles : `CommandLine` y devient `process.command_line`. L'autre approche consisterait à convertir chaque événement vers les noms Sigma, ce qui serait bien plus coûteux. C'est la même logique que les « backends » de pySigma, qui traduisent une règle en requête pour un SIEM donné.
+
+**Les tableaux ECS piègent les moteurs naïfs.** En ECS, `event.category` est une liste (`["authentication"]`). Une règle `event.category: authentication` doit donc vérifier que la liste *contient* cette valeur. C'est ce test qui a départagé les crates `sigma-rust` et `rsigma`.
+
+**Une règle sans tests est une règle qui ne marche pas.** Chaque règle a ses événements `match_*` et `nomatch_*` dans `tests/detection/`, et `cargo test` échoue si un des deux manque. Les cas négatifs comptent autant que les positifs : ils mesurent les faux positifs.
+
+**Livraison « au moins une fois » et idempotence.** Un message NATS n'est acquitté qu'une fois ses alertes écrites. Un crash au mauvais moment provoque donc un retraitement, jamais une perte. Pour que ce retraitement ne crée pas de doublon, l'identifiant d'alerte est *calculé* à partir de la règle et de l'événement (un UUID v5) et non tiré au hasard : réécrire la même alerte remplace simplement le document existant.
+
+- pySigma, pipelines de traitement : https://sigmahq-pysigma.readthedocs.io/en/latest/Processing_Pipelines.html
+- Taxonomie des logsources Sigma : https://sigmahq.io/docs/basics/log-sources.html
+- Consommateurs JetStream et acquittements : https://docs.nats.io/nats-concepts/jetstream/consumers
+
 ## 4. La corrélation
 
 Une règle simple regarde **un seul événement**. La corrélation regarde **plusieurs événements dans le temps**, et doit donc garder un état :

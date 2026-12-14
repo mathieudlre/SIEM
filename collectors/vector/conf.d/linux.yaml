@@ -29,6 +29,8 @@ transforms:
       .event.kind = "event"
       .ecs.version = "8.17.0"
       .host.name = raw.hostname
+      # Système de la source : sert au moteur à calculer le logsource Sigma (product: linux)
+      .host.os.type = "linux"
       .message = msg
       .log.syslog.appname = app
       .log.syslog.facility.name = raw.facility

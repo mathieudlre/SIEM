@@ -1,0 +1,36 @@
+title: Téléchargement exécuté directement par un shell
+id: 5c9385ea-b88d-4260-afdd-2afdec343b00
+status: experimental
+description: |
+  Une commande télécharge un contenu (curl, wget) et le passe directement à un
+  interpréteur ("curl http://... | sh"). Technique classique d'installation d'outils
+  ou de charge malveillante, sans fichier intermédiaire à analyser.
+  Champs Sigma standard (CommandLine) : convertis en ECS par le pipeline de mapping.
+references:
+  - https://attack.mitre.org/techniques/T1059/004/
+  - https://attack.mitre.org/techniques/T1105/
+author: SIEM lab
+date: 2026-12-14
+tags:
+  - attack.execution
+  - attack.t1059.004
+  - attack.command-and-control
+  - attack.t1105
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  selection_download:
+    CommandLine|contains:
+      - 'curl '
+      - 'wget '
+  selection_pipe:
+    CommandLine|contains:
+      - '| sh'
+      - '| bash'
+      - '|sh'
+      - '|bash'
+  condition: all of selection_*
+falsepositives:
+  - Scripts d'installation officiels (rustup, docker get.docker.com...) lancés à la main
+level: high

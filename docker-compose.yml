@@ -1,11 +1,13 @@
 # =============================================================================
 # SIEM hybride de lab
 #
-# Budget mémoire (phase 1) : ~4,8 Go
+# Budget mémoire (phase 2) : ~5,3 Go
 #   opensearch            3072 Mo (heap 1536 Mo)
 #   opensearch-dashboards 1024 Mo
 #   nats                   256 Mo
 #   vector                 256 Mo
+#   siem-engine            256 Mo (moteur Rust)
+#   prometheus             256 Mo
 #   victim-linux            96 Mo
 #   attacker                64 Mo
 #   siem-init               64 Mo (s'arrête après l'initialisation)
@@ -125,6 +127,7 @@ services:
       - EVENTS_RETENTION_DAYS=${EVENTS_RETENTION_DAYS:-14}
       - EVENTS_STREAM_MAX_AGE=${EVENTS_STREAM_MAX_AGE:-24h}
       - EVENTS_STREAM_MAX_BYTES=${EVENTS_STREAM_MAX_BYTES:-1GB}
+      - ALERTS_RETENTION_DAYS=${ALERTS_RETENTION_DAYS:-90}
     volumes:
       - ./dashboards/index-templates:/templates:ro
       - ./dashboards/ism:/ism:ro
@@ -172,6 +175,62 @@ services:
     logging: *default-logging
 
   # ---------------------------------------------------------------------------
+  # Moteur de détection (Rust)
+  # ---------------------------------------------------------------------------
+  siem-engine:
+    build: ./engine
+    image: siem-lab/engine:dev
+    container_name: siem-engine
+    environment:
+      - NATS_URL=nats://nats:4222
+      - NATS_USER=engine
+      - NATS_PASSWORD_FILE=/run/secrets/nats_engine_password
+      - OPENSEARCH_URL=https://opensearch:9200
+      - OPENSEARCH_USER=admin
+      - OPENSEARCH_PASSWORD_FILE=/run/secrets/opensearch_admin_password
+      - OPENSEARCH_TLS_INSECURE=true     # certificat de démo (durci en phase 7)
+      - SIEM_RULES_ROOT=/etc/siem/rules
+      - METRICS_ADDR=0.0.0.0:9100
+      - RUST_LOG=info
+    secrets:
+      - nats_engine_password
+      - opensearch_admin_password
+    volumes:
+      - ./rules:/etc/siem/rules:ro         # règles modifiables sans reconstruire l'image
+    mem_limit: 256m
+    ports:
+      - "127.0.0.1:9100:9100"   # métriques Prometheus
+    networks: [siem]
+    depends_on:
+      siem-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/siem-engine", "healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    logging: *default-logging
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    container_name: siem-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=1GB
+    volumes:
+      - ./config/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    mem_limit: 256m
+    ports:
+      - "127.0.0.1:9090:9090"
+    networks: [siem]
+    restart: unless-stopped
+    logging: *default-logging
+
+  # ---------------------------------------------------------------------------
   # Lab : victime Linux et attaquant (réseau isolé)
   # ---------------------------------------------------------------------------
   victim-linux:
@@ -214,6 +273,7 @@ volumes:
   opensearch-data:
   nats-data:
   vector-data:
+  prometheus-data:
 
 # Secrets Compose alimentés par les variables de .env, montés en fichiers
 # dans /run/secrets/ des seuls services qui les déclarent.
@@ -222,3 +282,5 @@ secrets:
     environment: OPENSEARCH_ADMIN_PASSWORD
   nats_vector_password:
     environment: NATS_VECTOR_PASSWORD
+  nats_engine_password:
+    environment: NATS_ENGINE_PASSWORD

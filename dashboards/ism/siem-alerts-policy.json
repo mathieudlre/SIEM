@@ -1,0 +1,23 @@
+{
+  "policy": {
+    "description": "Rétention des alertes : index quotidiens supprimés après __ALERTS_RETENTION_DAYS__ jours",
+    "default_state": "hot",
+    "states": [
+      {
+        "name": "hot",
+        "actions": [],
+        "transitions": [
+          { "state_name": "delete", "conditions": { "min_index_age": "__ALERTS_RETENTION_DAYS__d" } }
+        ]
+      },
+      {
+        "name": "delete",
+        "actions": [ { "delete": {} } ],
+        "transitions": []
+      }
+    ],
+    "ism_template": [
+      { "index_patterns": ["siem-alerts-*"], "priority": 100 }
+    ]
+  }
+}

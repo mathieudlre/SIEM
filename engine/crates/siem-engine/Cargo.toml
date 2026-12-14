@@ -1,0 +1,28 @@
+[package]
+name = "siem-engine"
+description = "Moteur de détection : consomme NATS, évalue Sigma, écrit les alertes dans OpenSearch et NATS"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+siem-core.workspace = true
+siem-sigma.workspace = true
+tokio.workspace = true
+futures.workspace = true
+async-nats.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+metrics.workspace = true
+metrics-exporter-prometheus.workspace = true
+
+[lints]
+workspace = true

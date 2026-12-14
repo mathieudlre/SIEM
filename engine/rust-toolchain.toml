@@ -1,0 +1,5 @@
+# Version de Rust épinglée : identique sur le poste (rustup) et dans le Dockerfile.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

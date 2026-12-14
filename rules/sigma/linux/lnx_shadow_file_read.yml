@@ -1,0 +1,36 @@
+title: Lecture du fichier des empreintes de mots de passe
+id: 9060082f-6da6-4a74-bc7e-3bb0159414c7
+status: experimental
+description: |
+  Un utilitaire de lecture de fichier ouvre /etc/shadow ou /etc/gshadow, qui
+  contiennent les empreintes des mots de passe locaux. Un attaquant les récupère
+  pour les casser hors ligne.
+  Champs Sigma standard (Image, CommandLine) : convertis en ECS par le pipeline.
+references:
+  - https://attack.mitre.org/techniques/T1003/008/
+author: SIEM lab
+date: 2026-12-14
+tags:
+  - attack.credential-access
+  - attack.t1003.008
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  selection_tool:
+    Image|endswith:
+      - '/cat'
+      - '/head'
+      - '/tail'
+      - '/less'
+      - '/more'
+      - '/grep'
+      - '/cp'
+  selection_file:
+    CommandLine|contains:
+      - '/etc/shadow'
+      - '/etc/gshadow'
+  condition: all of selection_*
+falsepositives:
+  - Administration système légitime (rare en lecture directe)
+level: high

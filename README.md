@@ -10,7 +10,7 @@ Un SIEM de homelab pour apprendre. La collecte, le stockage et la visualisation 
 |---|---|---|
 | 0 | Arborescence, compose minimal (OpenSearch, Dashboards, NATS), docs | ✅ |
 | 1 | Collecte Linux (syslog, auth, auditd rejoué) → Vector → ECS → OpenSearch + NATS | ✅ |
-| 2 | Moteur Rust minimal + 3 règles Sigma | ⏳ |
+| 2 | Moteur Rust : NATS → Sigma (3 règles) → alertes OpenSearch + NATS, métriques Prometheus | ✅ |
 | 3 | Sources Windows (rejeu), réseau, cloud, web | ⏳ |
 | 4 | Corrélation, ATT&CK, threat intel | ⏳ |
 | 5 | Alerting Discord + dashboards | ⏳ |
@@ -64,7 +64,7 @@ L'hôte a 31 Go ; la VM WSL2 de Docker Desktop en voit 16 Go.
 | victim-linux | 96 Mo | 1 | ~5 Mo mesurés |
 | attacker | 64 Mo | 1 | |
 | siem-init | 64 Mo | 1 | S'arrête après l'initialisation |
-| siem-engine (Rust) | 256 Mo | 2 | |
+| siem-engine (Rust) | 256 Mo | 2 | Image d'environ 100 Mo (build multi-étapes) |
 | prometheus | 256 Mo | 2 | Rétention 7 jours |
 | suricata | 512 Mo | 3 | |
 | autres victimes, lab-agent | ~200 Mo | 3–6 | |
@@ -97,6 +97,8 @@ Au bout d'environ une minute, les trois services doivent être à l'état `healt
 | OpenSearch Dashboards | http://localhost:5601 | `admin` / `OPENSEARCH_ADMIN_PASSWORD` |
 | API OpenSearch | https://localhost:9200 (certificat auto-signé) | idem |
 | Monitoring NATS | http://localhost:8222 | — |
+| Prometheus | http://localhost:9090 | — |
+| Métriques du moteur | http://localhost:9100/metrics | — |
 
 Vérification rapide de l'état du cluster :
 
@@ -170,9 +172,77 @@ Le principe : **une source = un fichier de transformations Vector + ses tests**.
 5. **Valider :** lancer `./scripts/test_vector.ps1`, puis `docker compose restart vector`.
 6. Si la source apporte des champs qui ont besoin d'un type précis (`ip`, `date`, `long`, `wildcard`), les ajouter à `dashboards/index-templates/siem-events.json`, puis relancer `docker compose run --rm siem-init`. Le nouveau mapping s'applique aux index créés **après** cette commande.
 
-## Ajouter une règle ou un playbook
+## Le moteur de détection (Rust)
 
-Ces procédures seront rédigées aux phases 2 (règle) et 6 (playbook).
+Workspace Cargo dans `engine/` :
+
+| Crate | Rôle |
+|---|---|
+| `siem-core` | Types partagés : l'événement ECS typé (`serde`), l'alerte ECS, les niveaux |
+| `siem-sigma` | Chargement des règles, mapping Sigma → ECS, calcul du logsource, évaluation. C'est une façade autour de [`rsigma`](https://github.com/timescale/rsigma) |
+| `siem-engine` | Le binaire : consommateur JetStream, écriture `_bulk` dans OpenSearch, publication sur `alerts.<niveau>`, métriques Prometheus |
+
+**Garantie « au moins une fois ».** Un lot d'événements n'est acquitté auprès de NATS qu'après l'écriture de ses alertes. En cas d'échec, il est rendu à NATS et retraité. Les identifiants d'alerte sont déterministes (UUID v5 de la règle et de l'événement), donc un retraitement ne crée jamais de doublon.
+
+**Pourquoi `rsigma` ?** Trois crates ont été évaluées sur les règles et les cas de test du dépôt :
+- `rsigma` donne les 12 verdicts corrects sur 12. Il accepte les pipelines de mapping au format pySigma et sait évaluer des corrélations.
+- `sigma-rust` donne 10 verdicts corrects sur 12 : il ne sait pas tester un champ de type tableau, comme `event.category: ["authentication"]` en ECS.
+
+La version est épinglée (`=0.31.0`) et la crate est isolée derrière `siem-sigma`.
+
+**Développer sur Windows** (Rust 1.100.1, épinglé par `engine/rust-toolchain.toml`) :
+
+```powershell
+cd engine; cargo test; cargo clippy --all-targets -- -D warnings; cargo fmt --all -- --check
+```
+
+Pour lancer le moteur hors Docker, contre la stack démarrée, il faut d'abord arrêter le conteneur, sinon les deux instances se partageraient les messages :
+
+```powershell
+docker compose stop siem-engine
+```
+
+Puis, depuis le dossier `engine` :
+
+```powershell
+$env:NATS_URL='nats://127.0.0.1:4222'; $env:OPENSEARCH_URL='https://127.0.0.1:9200'; $env:SIEM_RULES_ROOT='..\rules'; $env:LOG_FORMAT='text'; $env:NATS_PASSWORD=(Select-String -Path ..\.env -Pattern '^NATS_ENGINE_PASSWORD=(.*)').Matches.Groups[1].Value; $env:OPENSEARCH_PASSWORD=(Select-String -Path ..\.env -Pattern '^OPENSEARCH_ADMIN_PASSWORD=(.*)').Matches.Groups[1].Value; cargo run -p siem-engine
+```
+
+**Vérification de bout en bout :** `./scripts/check_phase2.ps1`.
+
+## Ajouter une règle de détection
+
+1. **Écrire la règle** dans `rules/sigma/<plateforme>/<nom>.yml`, au [format Sigma](https://sigmahq.io/docs/basics/rules.html). Plusieurs champs sont obligatoires ici :
+   - `id` : un UUID, qui sert d'identifiant stable aux alertes ;
+   - `level` : il donne la sévérité de l'alerte ;
+   - `logsource` ;
+   - les tags `attack.<tactique>` et `attack.t<numéro>`, qui alimentent `threat.*` dans l'alerte.
+2. **Choisir les noms de champs.** Deux possibilités :
+   - les champs **Sigma standard** (`CommandLine`, `Image`, `User`…), traduits en ECS par `rules/mappings/ecs.yml`. Si un champ manque dans ce fichier, il faut l'y ajouter ;
+   - ou directement des champs **ECS** (`event.outcome`, `source.ip`…), qui traversent le mapping sans être modifiés.
+3. **Vérifier que le logsource est calculé.** Le moteur ne compare une règle qu'aux événements dont le logsource est compatible, et ce logsource est calculé avec `rules/mappings/logsources.yml`. Pour un nouveau type de source, il faut y ajouter une entrée.
+4. **Écrire les tests** dans `tests/detection/<nom>/` :
+   - au moins un `match_*.json`, un événement ECS qui doit déclencher la règle ;
+   - au moins un `nomatch_*.json`, un événement proche qui ne doit pas la déclencher.
+
+   **`cargo test` échoue si une règle n'a pas ses deux types de tests.**
+5. **Valider et recharger :**
+
+```powershell
+cd engine; cargo test -p siem-sigma
+```
+
+```powershell
+docker compose restart siem-engine
+```
+
+Les règles sont montées en lecture seule dans le conteneur : pas besoin de reconstruire l'image.
+
+Si une règle est invalide, n'a pas d'`id`, ou a le même `id` qu'une autre, **le moteur refuse de démarrer.** Une règle perdue sans bruit serait un angle mort. L'erreur se lit avec `docker compose logs siem-engine`.
+
+## Ajouter un playbook
+
+Cette procédure sera rédigée à la phase 6.
 
 ## Dépannage
 
@@ -187,6 +257,9 @@ Ces procédures seront rédigées aux phases 2 (règle) et 6 (playbook).
 | `vector` ne démarre pas : `service "siem-init" didn't complete successfully` | L'initialisation a échoué | `docker compose logs siem-init`, puis relancer `docker compose run --rm siem-init` (sans risque, il est idempotent) |
 | `auditctl : Operation not permitted` dans un conteneur | Restriction du noyau (namespace PID initial) sous Docker Desktop | Normal : auditd est rejoué (voir « Le lab »). Utiliser une vraie VM pour un auditd réel |
 | Un champ est de type `keyword` au lieu de `ip` ou `date` | L'index existait avant la mise à jour du template | Le template ne s'applique qu'aux nouveaux index : attendre l'index du lendemain, ou supprimer l'index du jour (données de lab) |
+| `siem-engine` redémarre en boucle | Règle invalide, sans `id` ou en double, ou secret manquant | `docker compose logs siem-engine` : l'erreur nomme le fichier en cause |
+| Une règle ne se déclenche jamais | Logsource non calculé, ou champ non mappé vers ECS | Ajouter un `tests/detection/<règle>/match_*.json` qui reproduit l'événement réel, puis `cargo test -p siem-sigma` ; vérifier `logsources.yml` et `ecs.yml` |
+| `cargo` : `can't find crate for std` ou `cargo.exe … not applicable` | Toolchain Rust incomplète (installation interrompue) | `rustup toolchain uninstall stable`, puis `rustup toolchain install stable` |
 | Des événements n'arrivent pas | Rupture quelque part dans la chaîne | `docker compose logs vector` ; `docker compose exec victim-linux tail /var/log/syslog` ; http://localhost:8222/jsz |
 
 ## Licences tierces

@@ -1,0 +1,27 @@
+title: Échec d'authentification SSH
+id: 619aa7d2-1ed9-4e1a-be2a-b921f0b260cc
+status: experimental
+description: |
+  Un échec d'authentification SSH (mot de passe refusé ou utilisateur inexistant).
+  Isolé, c'est du bruit de fond ; c'est la brique de base de la corrélation
+  "bruteforce SSH" (seuil sur une fenêtre de temps, phase 4).
+  Champs ECS utilisés directement : ils traversent le mapping sans être renommés.
+references:
+  - https://attack.mitre.org/techniques/T1110/001/
+author: SIEM lab
+date: 2026-12-14
+tags:
+  - attack.credential-access
+  - attack.t1110.001
+logsource:
+  product: linux
+  service: auth
+detection:
+  selection:
+    event.category: authentication
+    event.outcome: failure
+    process.name|startswith: sshd
+  condition: selection
+falsepositives:
+  - Un utilisateur légitime qui se trompe de mot de passe
+level: low

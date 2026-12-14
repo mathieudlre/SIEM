@@ -1,0 +1,39 @@
+# Correspondance événement ECS -> logsource Sigma.
+# Pour chaque événement, le moteur calcule son logsource (product, category,
+# service) avec cette table, puis n'évalue que les règles dont le logsource est
+# compatible. Une règle "product: linux, category: process_creation" ne sera donc
+# jamais évaluée sur un échec SSH.
+#
+# Chaque entrée : les conditions ECS (toutes requises ; une liste = l'une des
+# valeurs ; un champ tableau ECS correspond s'il CONTIENT la valeur) et le
+# logsource attribué. Les entrées s'appliquent toutes : un événement peut
+# recevoir une category ET un service.
+logsources:
+  - when:
+      host.os.type: linux
+    set:
+      product: linux
+
+  - when:
+      host.os.type: linux
+      event.category: process
+      event.type: start
+    set:
+      category: process_creation
+
+  - when:
+      host.os.type: linux
+      event.dataset: system.auth
+    set:
+      service: auth
+
+  - when:
+      host.os.type: linux
+      event.dataset: system.syslog
+    set:
+      service: syslog
+
+  - when:
+      event.module: auditd
+    set:
+      service: auditd

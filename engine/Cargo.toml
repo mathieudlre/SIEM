@@ -1,0 +1,47 @@
+# Workspace du moteur de détection, corrélation et réponse.
+#   siem-core   : types partagés (événement ECS typé, alerte, niveaux)
+#   siem-sigma  : chargement des règles Sigma, mapping ECS, évaluation
+#   siem-engine : binaire (NATS -> détection -> OpenSearch/NATS, métriques)
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+siem-core  = { path = "crates/siem-core" }
+siem-sigma = { path = "crates/siem-sigma" }
+
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "signal", "time"] }
+futures = "0.3.34"
+async-nats = "0.53.0"
+reqwest = { version = "0.13.5", features = ["json"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+serde-saphyr = "3.1.0"
+chrono = { version = "0.4.46", default-features = false, features = ["clock", "serde", "std"] }
+uuid = { version = "1.29.3", features = ["v5", "serde"] }
+thiserror = "2.0.21"
+anyhow = "1.0.105"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
+metrics = "0.25.1"
+metrics-exporter-prometheus = { version = "0.19.0", default-features = false, features = ["http-listener"] }
+# Version exacte : API encore en 0.x, chaque montée de version est un choix explicite.
+rsigma-parser = { version = "=0.31.0", default-features = false }
+rsigma-eval   = { version = "=0.31.0" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+strip = true

@@ -28,7 +28,8 @@ done
 # --- 3. Politiques ISM (création, ou mise à jour avec contrôle de version) -----
 for f in /ism/*.json; do
   name="$(basename "$f" .json)"
-  body="$(sed "s/__EVENTS_RETENTION_DAYS__/$RETENTION/g" "$f")"
+  body="$(sed -e "s/__EVENTS_RETENTION_DAYS__/$RETENTION/g" \
+              -e "s/__ALERTS_RETENTION_DAYS__/${ALERTS_RETENTION_DAYS:-90}/g" "$f")"
   current="$($CURL "$OS/_plugins/_ism/policies/$name")"
   if echo "$current" | jq -e '._seq_no' >/dev/null 2>&1; then
     seq="$(echo "$current" | jq '._seq_no')"; term="$(echo "$current" | jq '._primary_term')"
@@ -40,24 +41,32 @@ for f in /ism/*.json; do
   fi
   res="$(echo "$body" | $CURL -X PUT "$url" --data-binary @-)"
   echo "$res" | jq -e '._id' >/dev/null || { log "ISM $name : ERREUR $res"; exit 1; }
-  log "politique ISM '$name' ($verb, rétention ${RETENTION} j)"
+  log "politique ISM '$name' ($verb)"
 done
 
-# --- 4. Stream NATS JetStream des événements ----------------------------------
+# --- 4. Streams NATS JetStream ------------------------------------------------
 NATS="nats --server nats://nats:4222 --user engine --password ${NATS_ENGINE_PASSWORD}"
-# Options modifiables après création
-EDIT_OPTS="--subjects events.> --discard old \
-  --max-age ${EVENTS_STREAM_MAX_AGE:-24h} --max-bytes ${EVENTS_STREAM_MAX_BYTES:-1GB}"
 # Options figées à la création (stockage, rétention, réplicas)
 CREATE_ONLY_OPTS="--storage file --retention limits --replicas 1"
-if $NATS stream info EVENTS >/dev/null 2>&1; then
-  # shellcheck disable=SC2086
-  $NATS stream edit EVENTS $EDIT_OPTS --force >/dev/null
-  log "stream NATS 'EVENTS' mis à jour"
-else
-  # shellcheck disable=SC2086
-  $NATS stream add EVENTS $EDIT_OPTS $CREATE_ONLY_OPTS --defaults >/dev/null
-  log "stream NATS 'EVENTS' créé"
-fi
+
+# ensure_stream <nom> <sujets> <max-age> <max-bytes>
+ensure_stream() {
+  # Options modifiables après création
+  edit_opts="--subjects $2 --discard old --max-age $3 --max-bytes $4"
+  if $NATS stream info "$1" >/dev/null 2>&1; then
+    # shellcheck disable=SC2086
+    $NATS stream edit "$1" $edit_opts --force >/dev/null
+    log "stream NATS '$1' mis à jour"
+  else
+    # shellcheck disable=SC2086
+    $NATS stream add "$1" $edit_opts $CREATE_ONLY_OPTS --defaults >/dev/null
+    log "stream NATS '$1' créé"
+  fi
+}
+
+# Événements normalisés : Vector -> moteur
+ensure_stream EVENTS 'events.>' "${EVENTS_STREAM_MAX_AGE:-24h}" "${EVENTS_STREAM_MAX_BYTES:-1GB}"
+# Alertes : moteur -> alerting (phase 5) et SOAR (phase 6)
+ensure_stream ALERTS 'alerts.>' "${ALERTS_STREAM_MAX_AGE:-7d}" "${ALERTS_STREAM_MAX_BYTES:-256MB}"
 
 log "initialisation terminée"

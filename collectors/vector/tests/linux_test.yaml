@@ -29,6 +29,7 @@ tests:
               assert_eq!(.source.port, 50122)
               assert_eq!(.system.auth.ssh.invalid_user, true)
               assert_eq!(.host.name, "victim-linux")
+              assert_eq!(.host.os.type, "linux")
               assert_eq!(.process.pid, 1234)
 
   - name: "sshd : connexion réussie par mot de passe"
