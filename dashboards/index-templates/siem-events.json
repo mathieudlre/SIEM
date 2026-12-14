@@ -6,10 +6,35 @@
       "number_of_shards": 1,
       "number_of_replicas": 0,
       "refresh_interval": "5s",
-      "mapping.total_fields.limit": 2000
+      "mapping.total_fields.limit": 3000,
+      "mapping.ignore_malformed": true
     },
     "mappings": {
       "dynamic_templates": [
+        {
+          "raw_source_fields_as_keyword": {
+            "path_match": "winlog.event_data.*",
+            "mapping": { "type": "keyword", "ignore_above": 2048 }
+          }
+        },
+        {
+          "suricata_as_keyword": {
+            "path_match": "suricata.eve.*",
+            "mapping": { "type": "keyword", "ignore_above": 1024 }
+          }
+        },
+        {
+          "o365_as_keyword": {
+            "path_match": "o365.audit.*",
+            "mapping": { "type": "keyword", "ignore_above": 1024 }
+          }
+        },
+        {
+          "aws_as_keyword": {
+            "path_match": "aws.cloudtrail.*",
+            "mapping": { "type": "keyword", "ignore_above": 8192 }
+          }
+        },
         {
           "strings_as_keyword": {
             "match_mapping_type": "string",
@@ -32,24 +57,41 @@
             "type":     { "type": "keyword" },
             "action":   { "type": "keyword" },
             "outcome":  { "type": "keyword" },
-            "severity": { "type": "long" }
+            "code":     { "type": "keyword" },
+            "provider": { "type": "keyword" },
+            "id":       { "type": "keyword" },
+            "severity": { "type": "long" },
+            "duration": { "type": "long" }
           }
         },
-        "host":        { "properties": { "name": { "type": "keyword" }, "ip": { "type": "ip" } } },
-        "source":      { "properties": { "ip": { "type": "ip" }, "port": { "type": "long" }, "geo": { "properties": { "location": { "type": "geo_point" } } } } },
-        "destination": { "properties": { "ip": { "type": "ip" }, "port": { "type": "long" }, "geo": { "properties": { "location": { "type": "geo_point" } } } } },
+        "host":        { "properties": { "name": { "type": "keyword" }, "ip": { "type": "ip" }, "os": { "properties": { "type": { "type": "keyword" } } } } },
+        "source":      { "properties": { "ip": { "type": "ip" }, "port": { "type": "long" }, "domain": { "type": "keyword" }, "geo": { "properties": { "location": { "type": "geo_point" } } } } },
+        "destination": { "properties": { "ip": { "type": "ip" }, "port": { "type": "long" }, "domain": { "type": "keyword" }, "geo": { "properties": { "location": { "type": "geo_point" } } } } },
         "client":      { "properties": { "ip": { "type": "ip" } } },
         "server":      { "properties": { "ip": { "type": "ip" } } },
         "related":     { "properties": { "ip": { "type": "ip" }, "user": { "type": "keyword" }, "hosts": { "type": "keyword" } } },
+        "network": {
+          "properties": {
+            "transport": { "type": "keyword" },
+            "protocol":  { "type": "keyword" },
+            "type":      { "type": "keyword" },
+            "bytes":     { "type": "long" },
+            "packets":   { "type": "long" }
+          }
+        },
+        "observer": { "properties": { "type": { "type": "keyword" }, "name": { "type": "keyword" } } },
+        "rule":     { "properties": { "id": { "type": "keyword" }, "name": { "type": "keyword" }, "category": { "type": "keyword" } } },
         "user": {
           "properties": {
             "name":      { "type": "keyword" },
             "id":        { "type": "keyword" },
+            "domain":    { "type": "keyword" },
             "effective": { "properties": { "name": { "type": "keyword" }, "id": { "type": "keyword" } } },
-            "target":    { "properties": { "name": { "type": "keyword" }, "id": { "type": "keyword" } } },
+            "target":    { "properties": { "name": { "type": "keyword" }, "id": { "type": "keyword" }, "domain": { "type": "keyword" } } },
             "audit":     { "properties": { "id": { "type": "keyword" } } }
           }
         },
+        "group": { "properties": { "name": { "type": "keyword" }, "id": { "type": "keyword" } } },
         "process": {
           "properties": {
             "pid":               { "type": "long" },
@@ -62,7 +104,37 @@
             "parent": { "properties": { "pid": { "type": "long" }, "name": { "type": "keyword" }, "executable": { "type": "keyword" }, "command_line": { "type": "wildcard" } } }
           }
         },
-        "file": { "properties": { "path": { "type": "keyword" } } }
+        "file":     { "properties": { "path": { "type": "keyword" } } },
+        "registry": { "properties": { "path": { "type": "keyword" }, "data": { "properties": { "strings": { "type": "keyword" } } } } },
+        "dns":      { "properties": { "question": { "properties": { "name": { "type": "keyword" } } } } },
+        "url": {
+          "properties": {
+            "original": { "type": "wildcard" },
+            "path":     { "type": "keyword" },
+            "query":    { "type": "keyword" },
+            "domain":   { "type": "keyword" }
+          }
+        },
+        "http": {
+          "properties": {
+            "version": { "type": "keyword" },
+            "request":  { "properties": { "method": { "type": "keyword" }, "referrer": { "type": "keyword" } } },
+            "response": { "properties": { "status_code": { "type": "long" }, "body": { "properties": { "bytes": { "type": "long" } } } } }
+          }
+        },
+        "user_agent": { "properties": { "original": { "type": "keyword", "ignore_above": 2048 } } },
+        "cloud": { "properties": { "provider": { "type": "keyword" }, "region": { "type": "keyword" }, "account": { "properties": { "id": { "type": "keyword" } } } } },
+        "winlog": {
+          "properties": {
+            "channel":       { "type": "keyword" },
+            "event_id":      { "type": "long" },
+            "computer_name": { "type": "keyword" },
+            "provider_name": { "type": "keyword" },
+            "logon":         { "properties": { "type": { "type": "keyword" } } }
+          }
+        },
+        "powershell": { "properties": { "file": { "properties": { "script_block_text": { "type": "wildcard" } } } } },
+        "siem": { "properties": { "replay": { "properties": { "dataset": { "type": "keyword" }, "original_timestamp": { "type": "keyword" } } } } }
       }
     }
   },

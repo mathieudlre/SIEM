@@ -1,0 +1,36 @@
+#!/usr/sbin/nft -f
+# Règles du firewall de victim-linux (trafic entrant uniquement).
+# "log group 1" envoie le paquet à ulogd2 (NFLOG) ; le préfixe devient
+# rule.name / event.action dans le SIEM (collectors/vector/conf.d/network.yaml).
+flush ruleset
+
+table inet lab_fw {
+    # IP bloquées : vide au départ, alimenté par le SOAR (phase 6)
+    set blocklist4 {
+        type ipv4_addr
+        flags interval
+    }
+    set blocklist6 {
+        type ipv6_addr
+        flags interval
+    }
+
+    chain input {
+        type filter hook input priority filter; policy accept;
+
+        iif "lo" accept
+
+        # 1. Sources bloquées : refusées et journalisées
+        ip saddr @blocklist4 log group 1 prefix "FW-BLOCK" drop
+        ip6 saddr @blocklist6 log group 1 prefix "FW-BLOCK" drop
+
+        # 2. Réponses aux connexions déjà établies (syslog vers Vector, DNS...)
+        ct state established,related accept
+
+        # 3. Services exposés : SSH et HTTP, nouvelles connexions journalisées
+        tcp dport { 22, 80 } ct state new log group 1 prefix "FW-ACCEPT" accept
+
+        # 4. Tout le reste : journalisé et refusé (un scan de ports y laisse sa trace)
+        ct state new log group 1 prefix "FW-DROP" drop
+    }
+}

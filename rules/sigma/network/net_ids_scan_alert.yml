@@ -1,0 +1,28 @@
+title: Scan réseau détecté par l'IDS
+id: 83ed8759-ba39-4722-906b-866a4d4055bc
+status: experimental
+description: |
+  Suricata a levé une alerte de la famille "scan" : signatures ET SCAN (ET Open)
+  ou règle du lab "Scan de ports TCP". On promeut ces alertes IDS en alertes du
+  SIEM, avec leur mapping ATT&CK, pour qu'elles suivent le même circuit
+  (déduplication, notification, réponse) que les autres détections.
+references:
+  - https://attack.mitre.org/techniques/T1046/
+author: SIEM lab
+date: 2026-12-14
+tags:
+  - attack.discovery
+  - attack.t1046
+logsource:
+  product: suricata
+  service: eve
+detection:
+  selection:
+    event.kind: alert
+    rule.name|startswith:
+      - 'ET SCAN '
+      - 'LAB Scan de ports'
+  condition: selection
+falsepositives:
+  - Scanner de vulnérabilités autorisé
+level: medium

@@ -1,0 +1,1 @@
+{"host":{"name":"victim-linux","os":{"type":"linux"}},"@timestamp":"2026-12-14T09:05:00.000Z","event":{"kind":"event","module":"system","dataset":"system.auth","category":["iam"],"type":["user","creation"],"action":"user_created"},"winlog":{"event_id":4720},"user":{"target":{"name":"x"}}}

@@ -1,0 +1,132 @@
+# Tests de la normalisation CloudTrail et Microsoft 365 -> ECS.
+tests:
+  - name: "CloudTrail StopLogging : configuration, utilisateur IAM, paramètres en JSON texte"
+    inputs:
+      - insert_at: cloudtrail_parse
+        type: vrl
+        source: |
+          . = {
+            "userIdentity": {"type": "IAMUser", "principalId": "AIDAEXAMPLELAB0001", "arn": "arn:aws:iam::111122223333:user/dev-alice", "userName": "dev-alice", "accessKeyId": "ASIAEXAMPLELAB00001"},
+            "eventTime": "2026-12-14T09:21:10Z", "eventSource": "cloudtrail.amazonaws.com", "eventName": "StopLogging",
+            "awsRegion": "eu-west-3", "sourceIPAddress": "203.0.113.77", "userAgent": "aws-cli/2.22.0",
+            "requestParameters": {"name": "arn:aws:cloudtrail:eu-west-3:111122223333:trail/org-trail"},
+            "eventID": "5e1ab001-0000-4000-8000-000000000003", "eventType": "AwsApiCall", "recipientAccountId": "111122223333"
+          }
+    outputs:
+      - extract_from: cloudtrail_parse
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.event.module, "aws")
+              assert_eq!(.event.provider, "cloudtrail.amazonaws.com")
+              assert_eq!(.event.action, "StopLogging")
+              assert_eq!(.event.category, ["configuration"])
+              assert_eq!(.event.outcome, "success")
+              assert_eq!(.user.name, "dev-alice")
+              assert_eq!(.source.ip, "203.0.113.77")
+              assert_eq!(.cloud.region, "eu-west-3")
+              assert_eq!(.cloud.account.id, "111122223333")
+              assert_eq!(.aws.cloudtrail.user_identity.access_key_id, "ASIAEXAMPLELAB00001")
+              assert!(is_string(.aws.cloudtrail.request_parameters))
+              assert_eq!(to_unix_timestamp(timestamp!(."@timestamp")), 1797240070)
+
+  - name: "CloudTrail ConsoleLogin en échec (responseElements) -> authentication/failure"
+    inputs:
+      - insert_at: cloudtrail_parse
+        type: vrl
+        source: |
+          . = {"userIdentity": {"type": "IAMUser", "userName": "dev-alice"}, "eventSource": "signin.amazonaws.com",
+               "eventName": "ConsoleLogin", "sourceIPAddress": "203.0.113.77", "errorMessage": "Failed authentication",
+               "responseElements": {"ConsoleLogin": "Failure"}}
+    outputs:
+      - extract_from: cloudtrail_parse
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.event.category, ["authentication"])
+              assert_eq!(.event.outcome, "failure")
+
+  - name: "CloudTrail : service AWS comme source -> source.domain, rôle assumé"
+    inputs:
+      - insert_at: cloudtrail_parse
+        type: vrl
+        source: |
+          . = {"userIdentity": {"type": "AssumedRole", "arn": "arn:aws:sts::111122223333:assumed-role/Admin/ops-session"},
+               "eventSource": "iam.amazonaws.com", "eventName": "CreateUser", "sourceIPAddress": "cloudformation.amazonaws.com"}
+    outputs:
+      - extract_from: cloudtrail_parse
+        conditions:
+          - type: vrl
+            source: |
+              assert!(!exists(.source.ip))
+              assert_eq!(.source.domain, "cloudformation.amazonaws.com")
+              assert_eq!(.user.name, "ops-session")
+              assert_eq!(.event.category, ["iam"])
+              assert_eq!(.event.type, ["creation"])
+
+  - name: "NÉGATIF : CloudTrail GetBucketAcl (lecture) -> aucune catégorie"
+    inputs:
+      - insert_at: cloudtrail_parse
+        type: vrl
+        source: |
+          . = {"userIdentity": {"type": "AWSService"}, "eventSource": "s3.amazonaws.com", "eventName": "GetBucketAcl",
+               "sourceIPAddress": "cloudtrail.amazonaws.com", "readOnly": true}
+    outputs:
+      - extract_from: cloudtrail_parse
+        conditions:
+          - type: vrl
+            source: |
+              assert!(!exists(.event.category))
+              assert_eq!(.event.outcome, "success")
+
+  - name: "M365 New-InboxRule : Parameters aplatis, IP [v4]:port nettoyée"
+    inputs:
+      - insert_at: m365_parse
+        type: vrl
+        source: |
+          . = {"CreationTime": "2026-12-14T09:33:40", "Id": "a1b2", "Operation": "New-InboxRule", "ResultStatus": "True",
+               "Workload": "Exchange", "ClientIP": "[203.0.113.77]:51834", "UserId": "carol@lab.example", "RecordType": 1,
+               "Parameters": [{"Name": "Name", "Value": "RSS"}, {"Name": "ForwardTo", "Value": "exfil@attacker.example"}]}
+    outputs:
+      - extract_from: m365_parse
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.event.module, "o365")
+              assert_eq!(.event.action, "New-InboxRule")
+              assert_eq!(.event.category, ["configuration"])
+              assert_eq!(.event.outcome, "success")
+              assert_eq!(.source.ip, "203.0.113.77")
+              assert_eq!(.user.name, "carol@lab.example")
+              assert_eq!(.o365.audit.Parameters.ForwardTo, "exfil@attacker.example")
+              assert_eq!(to_unix_timestamp(timestamp!(."@timestamp")), 1797240820)
+
+  - name: "M365 UserLoginFailed, IP v4:port"
+    inputs:
+      - insert_at: m365_parse
+        type: vrl
+        source: |
+          . = {"Operation": "UserLoginFailed", "ResultStatus": "Failed", "Workload": "AzureActiveDirectory",
+               "ClientIP": "198.51.100.10:443", "UserId": "carol@lab.example"}
+    outputs:
+      - extract_from: m365_parse
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.event.category, ["authentication"])
+              assert_eq!(.event.outcome, "failure")
+              assert_eq!(.source.ip, "198.51.100.10")
+
+  - name: "M365 : IPv6 seule conservée telle quelle"
+    inputs:
+      - insert_at: m365_parse
+        type: vrl
+        source: |
+          . = {"Operation": "UserLoggedIn", "ResultStatus": "Success", "ClientIP": "2001:db8::25"}
+    outputs:
+      - extract_from: m365_parse
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.source.ip, "2001:db8::25")
+              assert_eq!(.event.outcome, "success")

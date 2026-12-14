@@ -1,0 +1,27 @@
+title: Création d'un compte utilisateur Windows / Active Directory
+id: a83a0cc5-67ad-44b7-951d-be1dc47eef7d
+status: experimental
+description: |
+  Événement 4720 du journal Security : un compte a été créé. Sur un contrôleur
+  de domaine, c'est un compte du domaine. Un attaquant crée un compte pour garder
+  un accès (persistance) indépendant des mots de passe volés.
+  À corréler (phase 4) avec un ajout à un groupe privilégié (4728/4732/4756).
+references:
+  - https://attack.mitre.org/techniques/T1136/002/
+  - https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4720
+author: SIEM lab
+date: 2026-12-14
+tags:
+  - attack.persistence
+  - attack.t1136.001
+  - attack.t1136.002
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4720
+  condition: selection
+falsepositives:
+  - Création de compte par l'équipe informatique (à rapprocher d'un ticket)
+level: medium

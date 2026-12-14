@@ -1,0 +1,178 @@
+# Tests de la normalisation Windows -> ECS.
+# Les deux premiers cas sont des événements RÉELS d'OTRF Security-Datasets
+# (psh_lsass_memory_dump_comsvcs, licence MIT), Message tronqué.
+tests:
+  - name: "OTRF 4688 : rundll32 comsvcs MiniDump (PID hexadécimal, compte Subject)"
+    inputs:
+      - insert_at: windows_parse
+        type: vrl
+        source: |
+          . = {
+            "EventID": 4688, "Channel": "Security", "Hostname": "WORKSTATION5",
+            "SourceName": "Microsoft-Windows-Security-Auditing",
+            "TimeCreated": "2020-10-18 07:50:05.910",
+            "SubjectUserName": "wardog", "SubjectDomainName": "WORKSTATION5", "SubjectLogonId": "0xc61d9",
+            "NewProcessId": "0x12d8", "NewProcessName": "C:\\Windows\\System32\\rundll32.exe",
+            "CommandLine": "\"C:\\Windows\\System32\\rundll32.exe\" C:\\windows\\System32\\comsvcs.dll MiniDump 756 C:\\Users\\wardog\\AppData\\Local\\Temp\\lsass-comsvcs.dmp full",
+            "ParentProcessName": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "TokenElevationType": "%%1936", "Message": "A new process has been created.",
+            "@timestamp": "2026-12-14T10:00:00.000Z", "replay_path": "/windows",
+            "siem_replay": {"dataset": "psh_lsass_memory_dump_comsvcs", "original_timestamp": "2020-10-18 07:50:05.910"}
+          }
+    outputs:
+      - extract_from: windows_parse
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.event.module, "windows")
+              assert_eq!(.event.dataset, "windows.security")
+              assert_eq!(.event.code, "4688")
+              assert_eq!(.winlog.event_id, 4688)
+              assert_eq!(.event.category, ["process"])
+              assert_eq!(.event.type, ["start"])
+              assert_eq!(.host.os.type, "windows")
+              assert_eq!(.process.executable, "C:\\Windows\\System32\\rundll32.exe")
+              assert_eq!(.process.name, "rundll32.exe")
+              assert_eq!(.process.pid, 4824)
+              assert!(contains(string!(.process.command_line), "comsvcs.dll MiniDump"))
+              assert_eq!(.process.parent.executable, "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+              assert_eq!(.user.name, "wardog")
+              assert_eq!(.winlog.event_data.TokenElevationType, "%%1936")
+              assert!(!exists(.winlog.event_data.Message))
+              assert!(!exists(.winlog.event_data.replay_path))
+              assert_eq!(.tags, ["replay"])
+              assert_eq!(.siem.replay.dataset, "psh_lsass_memory_dump_comsvcs")
+              assert_eq!(to_unix_timestamp(timestamp!(."@timestamp")), 1797242400)
+
+  - name: "OTRF Sysmon 10 : accès au processus lsass.exe"
+    inputs:
+      - insert_at: windows_parse
+        type: vrl
+        source: |
+          . = {
+            "EventID": 10, "Channel": "Microsoft-Windows-Sysmon/Operational", "Hostname": "WORKSTATION5",
+            "SourceName": "Microsoft-Windows-Sysmon", "UtcTime": "2020-10-18 23:50:05.994",
+            "SourceImage": "C:\\Windows\\System32\\rundll32.exe", "SourceProcessId": "4824",
+            "TargetImage": "C:\\windows\\system32\\lsass.exe", "GrantedAccess": "0x1fffff"
+          }
+    outputs:
+      - extract_from: windows_parse
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.event.dataset, "windows.sysmon_operational")
+              assert_eq!(.event.type, ["access"])
+              assert_eq!(.process.executable, "C:\\Windows\\System32\\rundll32.exe")
+              assert_eq!(.process.pid, 4824)
+              assert_eq!(.winlog.event_data.TargetImage, "C:\\windows\\system32\\lsass.exe")
+              assert_eq!(.winlog.event_data.GrantedAccess, "0x1fffff")
+              # Sans @timestamp : UtcTime (UTC) est utilisé
+              assert_eq!(to_unix_timestamp(timestamp!(."@timestamp"), unit: "milliseconds"), 1603065005994)
+
+  - name: "Sysmon 1 : utilisateur DOMAINE\\nom découpé, PID décimal"
+    inputs:
+      - insert_at: windows_parse
+        type: vrl
+        source: |
+          . = {"EventID": 1, "Channel": "Microsoft-Windows-Sysmon/Operational", "Hostname": "WKS-LAB01",
+               "Image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+               "CommandLine": "powershell.exe -NoP -Enc SQBFAFgA", "ProcessId": "6012", "User": "LAB\\bob",
+               "ParentImage": "C:\\Windows\\System32\\cmd.exe"}
+    outputs:
+      - extract_from: windows_parse
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.user.name, "bob")
+              assert_eq!(.user.domain, "LAB")
+              assert_eq!(.process.pid, 6012)
+              assert_eq!(.process.name, "powershell.exe")
+              assert_eq!(.related.user, ["bob"])
+
+  - name: "Sysmon 3 : IP de destination invalide ignorée (pas de rejet du document)"
+    inputs:
+      - insert_at: windows_parse
+        type: vrl
+        source: |
+          . = {"EventID": 3, "Channel": "Microsoft-Windows-Sysmon/Operational", "Hostname": "WKS-LAB01",
+               "Image": "C:\\x.exe", "Protocol": "TCP", "SourceIp": "10.10.0.21", "SourcePort": "49733",
+               "DestinationIp": "-", "DestinationPort": "80"}
+    outputs:
+      - extract_from: windows_parse
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.event.category, ["network"])
+              assert_eq!(.source.ip, "10.10.0.21")
+              assert!(!exists(.destination.ip))
+              assert_eq!(.destination.port, 80)
+              assert_eq!(.network.transport, "tcp")
+
+  - name: "4625 : échec d'ouverture de session depuis une IP"
+    inputs:
+      - insert_at: windows_parse
+        type: vrl
+        source: |
+          . = {"EventID": 4625, "Channel": "Security", "Hostname": "DC01.lab.local", "TargetUserName": "administrator",
+               "TargetDomainName": "LAB", "LogonType": "3", "IpAddress": "203.0.113.77", "IpPort": "51012"}
+    outputs:
+      - extract_from: windows_parse
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.event.category, ["authentication"])
+              assert_eq!(.event.outcome, "failure")
+              assert_eq!(.event.action, "logon-failed")
+              assert_eq!(.user.name, "administrator")
+              assert_eq!(.source.ip, "203.0.113.77")
+              assert_eq!(.winlog.logon.type, "3")
+
+  - name: "4720 : création de compte (auteur = Subject, cible = Target)"
+    inputs:
+      - insert_at: windows_parse
+        type: vrl
+        source: |
+          . = {"EventID": 4720, "Channel": "Security", "Hostname": "DC01.lab.local", "SubjectUserName": "bob",
+               "SubjectDomainName": "LAB", "TargetUserName": "svc-backup2", "TargetDomainName": "LAB"}
+    outputs:
+      - extract_from: windows_parse
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.event.category, ["iam"])
+              assert_eq!(.event.type, ["user", "creation"])
+              assert_eq!(.event.action, "added-user-account")
+              assert_eq!(.user.name, "bob")
+              assert_eq!(.user.target.name, "svc-backup2")
+              assert_eq!(.related.user, ["bob", "svc-backup2"])
+
+  - name: "4732 : ajout à un groupe local"
+    inputs:
+      - insert_at: windows_parse
+        type: vrl
+        source: |
+          . = {"EventID": 4732, "Channel": "Security", "Hostname": "DC01.lab.local", "SubjectUserName": "bob",
+               "TargetUserName": "Administrators", "MemberName": "CN=svc-backup2,CN=Users,DC=lab,DC=local"}
+    outputs:
+      - extract_from: windows_parse
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.event.action, "added-member-to-group")
+              assert_eq!(.group.name, "Administrators")
+
+  - name: "NÉGATIF : 4658 (fermeture de handle) -> aucune catégorie"
+    inputs:
+      - insert_at: windows_parse
+        type: vrl
+        source: |
+          . = {"EventID": 4658, "Channel": "Security", "Hostname": "WORKSTATION5", "SubjectUserName": "wardog"}
+    outputs:
+      - extract_from: windows_parse
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.event.code, "4658")
+              assert!(!exists(.event.category))
+              assert!(!exists(.event.action))
+              assert_eq!(.winlog.event_data.SubjectUserName, "wardog")

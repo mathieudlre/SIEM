@@ -1,0 +1,150 @@
+# =============================================================================
+# Sources réseau -> ECS
+#   - firewall nftables du lab (ulogd2, JSON) : connexions acceptées / refusées
+#   - Suricata (EVE JSON) : alertes IDS, flux, DNS, HTTP, SSH, anomalies
+# Les deux capteurs partagent l'espace réseau de victim-linux : ils voient tout
+# le trafic qui arrive sur ce serveur.
+# =============================================================================
+transforms:
+  firewall_parse:
+    type: remap
+    inputs: [firewall_log]
+    source: |
+      raw = .
+      j = object(parse_json(string(raw.message) ?? "") ?? {}) ?? {}
+      prefix = string(j."oob.prefix") ?? ""
+      . = filter(.) -> |_key, _value| { false }
+
+      # ulogd écrit l'heure locale du conteneur (UTC) sans fuseau
+      ."@timestamp" = parse_timestamp(string(j.timestamp) ?? "", "%Y-%m-%dT%H:%M:%S%.f") ?? now()
+      .event.ingested = now()
+      .event.kind = "event"
+      .event.module = "firewall"
+      .event.dataset = "firewall.nftables"
+      .event.category = ["network"]
+      .ecs.version = "8.17.0"
+      # Le firewall protège victim-linux (même espace réseau)
+      .host.name = "victim-linux"
+      .host.os.type = "linux"
+      .observer.type = "firewall"
+      .observer.name = "lab-firewall"
+      .observer.ingress.interface.name = j."oob.in"
+      .rule.name = prefix
+      .message = raw.message
+      if is_empty(j) { .tags = ["firewall_unparsed"] }
+
+      # Préfixes posés par les règles nftables (lab/firewall/ruleset.nft)
+      if prefix == "FW-ACCEPT" {
+        .event.type = ["connection", "allowed"]
+        .event.action = "accept"
+        .event.outcome = "success"
+      } else if prefix == "FW-DROP" {
+        .event.type = ["connection", "denied"]
+        .event.action = "drop"
+        .event.outcome = "failure"
+      } else if prefix == "FW-BLOCK" {
+        # IP présente dans la liste de blocage (alimentée par le SOAR en phase 6)
+        .event.type = ["connection", "denied"]
+        .event.action = "block"
+        .event.outcome = "failure"
+      } else {
+        .event.type = ["connection"]
+        .event.action = "log"
+      }
+
+      src = string(j.src_ip) ?? ""
+      dst = string(j.dest_ip) ?? ""
+      if is_ipv4(src) || is_ipv6(src) { .source.ip = src }
+      if is_ipv4(dst) || is_ipv6(dst) { .destination.ip = dst }
+      .source.port = to_int(j.src_port) ?? null
+      .destination.port = to_int(j.dest_port) ?? null
+      proto = to_int(j."ip.protocol") ?? -1
+      .network.transport = if proto == 6 { "tcp" } else if proto == 17 { "udp" } else if proto == 1 { "icmp" } else { null }
+      fam = to_int(j."oob.family") ?? 0
+      .network.type = if fam == 2 { "ipv4" } else if fam == 10 { "ipv6" } else { null }
+      ips = compact([.source.ip, .destination.ip])
+      if length(ips) > 0 { .related.ip = unique(ips) }
+
+  suricata_parse:
+    type: remap
+    inputs: [suricata_eve]
+    source: |
+      raw = .
+      j = object(parse_json(string(raw.message) ?? "") ?? {}) ?? {}
+      et = string(j.event_type) ?? ""
+      # Compteurs internes de performance : aucun intérêt de sécurité, gros volume
+      if et == "stats" { abort }
+      . = filter(.) -> |_key, _value| { false }
+
+      ."@timestamp" = parse_timestamp(string(j.timestamp) ?? "", "%Y-%m-%dT%H:%M:%S%.f%z") ?? now()
+      .event.ingested = now()
+      .event.kind = "event"
+      .event.module = "suricata"
+      .event.dataset = "suricata.eve"
+      .event.category = ["network"]
+      .ecs.version = "8.17.0"
+      .host.name = j.host
+      .host.os.type = "linux"
+      .observer.type = "ids"
+      .observer.name = "suricata"
+      .message = raw.message
+      .suricata.eve.event_type = et
+      .suricata.eve.flow_id = j.flow_id
+      .suricata.eve.in_iface = j.in_iface
+
+      src = string(j.src_ip) ?? ""
+      dst = string(j.dest_ip) ?? ""
+      if is_ipv4(src) || is_ipv6(src) { .source.ip = src }
+      if is_ipv4(dst) || is_ipv6(dst) { .destination.ip = dst }
+      .source.port = to_int(j.src_port) ?? null
+      .destination.port = to_int(j.dest_port) ?? null
+      .network.transport = downcase(string(j.proto) ?? "")
+      if j.app_proto != null && j.app_proto != "failed" { .network.protocol = j.app_proto }
+      ips = compact([.source.ip, .destination.ip])
+      if length(ips) > 0 { .related.ip = unique(ips) }
+
+      if et == "alert" {
+        # Une alerte IDS est déjà une détection : event.kind = alert (convention ECS)
+        .event.kind = "alert"
+        .event.category = ["network", "intrusion_detection"]
+        action = string(j.alert.action) ?? "allowed"
+        .event.type = if action == "blocked" { ["denied"] } else { ["allowed"] }
+        .event.action = "ids-alert"
+        .event.severity = j.alert.severity
+        .rule.id = to_string(j.alert.signature_id) ?? null
+        .rule.name = j.alert.signature
+        .rule.category = j.alert.category
+        .suricata.eve.alert = j.alert
+      } else if et == "flow" {
+        .event.type = ["connection", "end"]
+        .event.action = "network-flow"
+        .network.bytes = (to_int(j.flow.bytes_toserver) ?? 0) + (to_int(j.flow.bytes_toclient) ?? 0)
+        .network.packets = (to_int(j.flow.pkts_toserver) ?? 0) + (to_int(j.flow.pkts_toclient) ?? 0)
+        .suricata.eve.flow.state = j.flow.state
+        .suricata.eve.flow.reason = j.flow.reason
+      } else if et == "http" {
+        .event.category = ["network", "web"]
+        .event.type = ["protocol"]
+        .event.action = "http"
+        .url.original = j.http.url
+        .url.domain = j.http.hostname
+        .http.request.method = j.http.http_method
+        .http.response.status_code = to_int(j.http.status) ?? null
+        .user_agent.original = j.http.http_user_agent
+      } else if et == "dns" {
+        .event.type = ["protocol"]
+        .event.action = "dns"
+        # EVE v2 : dns.rrname ; EVE v3 (Suricata >= 8) : dns.queries[0].rrname
+        .dns.question.name = if j.dns.rrname != null { j.dns.rrname } else { get(j, ["dns", "queries", 0, "rrname"]) ?? null }
+      } else if et == "ssh" {
+        .event.type = ["protocol"]
+        .event.action = "ssh"
+        .suricata.eve.ssh = j.ssh
+      } else if et == "anomaly" {
+        .event.type = ["info"]
+        .event.action = "anomaly"
+        .suricata.eve.anomaly = j.anomaly
+      } else {
+        .event.type = ["protocol"]
+        .event.action = et
+      }

@@ -1,0 +1,56 @@
+# =============================================================================
+# Source web : nginx (logs d'accès JSON, envoyés en syslog UDP) -> ECS
+# Le format JSON est défini côté nginx (lab/nginx/nginx.conf, log_format siem_json) :
+# pas de regex fragile sur le "combined log format".
+# =============================================================================
+transforms:
+  nginx_parse:
+    type: remap
+    inputs: [syslog_router.nginx]
+    source: |
+      raw = .
+      j = object(parse_json(string(raw.message) ?? "") ?? {}) ?? {}
+      . = filter(.) -> |_key, _value| { false }
+
+      ."@timestamp" = parse_timestamp(string(j.time) ?? "", "%+") ?? timestamp(raw.timestamp) ?? now()
+      .event.ingested = now()
+      .event.kind = "event"
+      .event.module = "nginx"
+      .event.dataset = "nginx.access"
+      .event.category = ["web"]
+      .event.type = ["access"]
+      .event.action = "http-request"
+      .ecs.version = "8.17.0"
+      # Identité déclarée dans le format de log (le conteneur nginx n'a pas le hostname de la victime)
+      .host.name = if j.server_name != null { j.server_name } else { raw.hostname }
+      .host.os.type = "linux"
+      .message = raw.message
+      if is_empty(j) { .tags = ["nginx_unparsed"] }
+
+      status = to_int(j.status) ?? 0
+      if status > 0 {
+        .http.response.status_code = status
+        .event.outcome = if status < 400 { "success" } else { "failure" }
+      }
+      ip = string(j.remote_addr) ?? ""
+      if is_ipv4(ip) || is_ipv6(ip) {
+        .source.ip = ip
+        .related.ip = [ip]
+      }
+      .source.port = to_int(j.remote_port) ?? null
+      .destination.port = to_int(j.server_port) ?? null
+      .http.request.method = j.method
+      .http.version = replace(string(j.protocol) ?? "", "HTTP/", "")
+      .http.response.body.bytes = to_int(j.bytes) ?? null
+      ref = string(j.referer) ?? ""
+      if ref != "" && ref != "-" { .http.request.referrer = ref }
+      .url.original = j.uri
+      .url.path = j.path
+      query = string(j.query) ?? ""
+      if query != "" { .url.query = query }
+      .url.domain = j.host
+      ua = string(j.user_agent) ?? ""
+      if ua != "" { .user_agent.original = ua }
+      # durée en nanosecondes (convention ECS)
+      rt = to_float(j.request_time) ?? -1.0
+      if rt >= 0.0 { .event.duration = to_int(rt * 1000000000.0) }

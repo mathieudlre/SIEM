@@ -1,0 +1,1 @@
+{"host":{"name":"DC01.lab.local","os":{"type":"windows"}},"@timestamp":"2026-12-14T09:05:00.120Z","event":{"kind":"event","module":"windows","dataset":"windows.security","code":"4722","category":["iam"],"type":["user","change"],"action":"enabled-user-account"},"winlog":{"channel":"Security","event_id":4722},"user":{"name":"bob","target":{"name":"svc-backup2"}}}

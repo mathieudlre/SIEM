@@ -19,15 +19,80 @@ api:
   address: 0.0.0.0:8686      # /health + `vector top`
 
 sources:
-  # Syslog RFC 5424 sur TCP (octet counting) : victimes Linux, firewall...
+  # Syslog RFC 5424 sur TCP (octet counting) : victimes Linux
   lab_syslog:
     type: syslog
     mode: tcp
     address: 0.0.0.0:5140
 
+  # Syslog UDP (RFC 3164) : nginx ne sait émettre son syslog qu'en UDP
+  lab_syslog_udp:
+    type: syslog
+    mode: udp
+    address: 0.0.0.0:5140
+
+  # Firewall nftables du lab : JSON écrit par ulogd2 (volume partagé)
+  firewall_log:
+    type: file
+    include: ["/var/log/lab-firewall/*.json"]
+    read_from: beginning
+
+  # Suricata : journal EVE JSON (volume partagé)
+  suricata_eve:
+    type: file
+    include: ["/var/log/suricata/eve.json"]
+    read_from: beginning
+
+  # Rejeu de datasets (siemctl replay) et agents Windows NXLog (format JSON plat).
+  # Le chemin choisit la normalisation : /windows, /cloudtrail, /m365.
+  # Authentification obligatoire : Vector est joignable depuis le réseau du lab,
+  # l'attaquant ne doit pas pouvoir injecter de faux logs.
+  replay_http:
+    type: http_server
+    address: 0.0.0.0:8080
+    path: /
+    strict_path: false
+    path_key: replay_path
+    method: POST
+    auth:
+      strategy: basic
+      username: replay
+      password: "SECRET[docker.replay_password]"
+    decoding:
+      codec: json
+    framing:
+      method: newline_delimited
+
   # Métriques internes de Vector (débit, erreurs, buffers)
   vector_metrics:
     type: internal_metrics
+
+transforms:
+  # Aiguillage syslog : nginx -> web.yaml, le reste -> linux.yaml
+  syslog_router:
+    type: route
+    inputs: [lab_syslog, lab_syslog_udp]
+    route:
+      nginx: '.appname == "nginx"'
+
+  # Aiguillage du rejeu selon le chemin de l'URL
+  replay_router:
+    type: route
+    inputs: [replay_http]
+    route:
+      windows: 'starts_with(string(.replay_path) ?? "", "/windows")'
+      cloudtrail: 'starts_with(string(.replay_path) ?? "", "/cloudtrail")'
+      m365: 'starts_with(string(.replay_path) ?? "", "/m365")'
+
+  # Chemin inconnu : on indexe quand même (étiqueté), rien ne disparaît sans bruit
+  replay_unknown:
+    type: remap
+    inputs: [replay_router._unmatched]
+    source: |
+      .event.module = "unknown"
+      .event.kind = "event"
+      .tags = ["unparsed", "replay"]
+      if !exists(."@timestamp") { ."@timestamp" = now() }
 
 sinks:
   # ---------------------------------------------------------------------------
@@ -36,7 +101,7 @@ sinks:
   # ---------------------------------------------------------------------------
   opensearch_events:
     type: elasticsearch
-    inputs: [linux_route._unmatched, auditd_ecs]
+    inputs: &event_outputs [linux_route._unmatched, auditd_ecs, windows_parse, cloudtrail_parse, m365_parse, nginx_parse, firewall_parse, suricata_parse, replay_unknown]
     endpoints: ["https://opensearch:9200"]
     api_version: v8
     mode: bulk
@@ -60,7 +125,7 @@ sinks:
   # ---------------------------------------------------------------------------
   nats_events:
     type: nats
-    inputs: [linux_route._unmatched, auditd_ecs]
+    inputs: *event_outputs
     url: "nats://nats:4222"
     subject: "events.{{ event.module }}"
     jetstream:

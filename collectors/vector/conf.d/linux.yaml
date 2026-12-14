@@ -13,7 +13,7 @@ transforms:
   # ---------------------------------------------------------------------------
   linux_parse:
     type: remap
-    inputs: [lab_syslog]
+    inputs: [syslog_router._unmatched]
     source: |
       raw = .
       app = string(raw.appname) ?? ""

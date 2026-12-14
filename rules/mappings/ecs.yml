@@ -1,13 +1,14 @@
 # Pipeline de mapping Sigma -> ECS (format pySigma).
-# Les règles Sigma utilisent la taxonomie Sigma (CommandLine, Image...) ; nos
-# événements sont en ECS (process.command_line, process.executable...).
-# Ce pipeline renomme les champs des règles AU CHARGEMENT : l'évaluation se fait
-# ensuite directement sur les événements ECS, sans conversion à chaque événement.
-# Un champ absent de la table (ex. event.outcome) est laissé tel quel.
+# Les règles Sigma utilisent la taxonomie Sigma (CommandLine, Image...) ou les
+# noms natifs d'une source (eventName pour CloudTrail) ; nos événements sont en
+# ECS. Ce pipeline renomme les champs des règles AU CHARGEMENT : l'évaluation se
+# fait ensuite directement sur les événements ECS.
+# Un champ absent des tables (ex. event.outcome) est laissé tel quel.
 # Référence : https://sigmahq-pysigma.readthedocs.io/en/latest/Processing_Pipelines.html
 name: Sigma vers ECS (lab)
 priority: 20
 transformations:
+  # ------------------------------------------------------------------- Linux
   - id: ecs_linux_process_creation
     type: field_name_mapping
     mapping:
@@ -24,3 +25,87 @@ transformations:
       - type: logsource
         product: linux
         category: process_creation
+
+  # ----------------------------------------------------------------- Windows
+  # Champs normalisés par Vector -> ECS ; les autres restent sous leur nom
+  # d'origine dans winlog.event_data (comme Winlogbeat).
+  - id: ecs_windows
+    type: field_name_mapping
+    mapping:
+      EventID: winlog.event_id
+      Channel: winlog.channel
+      Provider_Name: winlog.provider_name
+      Image: process.executable
+      CommandLine: process.command_line
+      ParentImage: process.parent.executable
+      ParentCommandLine: process.parent.command_line
+      TargetFilename: file.path
+      TargetObject: registry.path
+      DestinationIp: destination.ip
+      DestinationPort: destination.port
+      DestinationHostname: destination.domain
+      SourceIp: source.ip
+      SourcePort: source.port
+      QueryName: dns.question.name
+      ScriptBlockText: powershell.file.script_block_text
+      # sans équivalent ECS normalisé : champ brut
+      User: winlog.event_data.User
+      OriginalFileName: winlog.event_data.OriginalFileName
+      CurrentDirectory: winlog.event_data.CurrentDirectory
+      IntegrityLevel: winlog.event_data.IntegrityLevel
+      Hashes: winlog.event_data.Hashes
+      SourceImage: winlog.event_data.SourceImage
+      TargetImage: winlog.event_data.TargetImage
+      GrantedAccess: winlog.event_data.GrantedAccess
+      CallTrace: winlog.event_data.CallTrace
+      Details: winlog.event_data.Details
+      SubjectUserName: winlog.event_data.SubjectUserName
+      SubjectDomainName: winlog.event_data.SubjectDomainName
+      TargetUserName: winlog.event_data.TargetUserName
+      TargetDomainName: winlog.event_data.TargetDomainName
+      MemberName: winlog.event_data.MemberName
+      LogonType: winlog.event_data.LogonType
+      IpAddress: winlog.event_data.IpAddress
+      WorkstationName: winlog.event_data.WorkstationName
+      ServiceName: winlog.event_data.ServiceName
+      ServiceFileName: winlog.event_data.ServiceFileName
+      ImagePath: winlog.event_data.ImagePath
+    rule_conditions:
+      - type: logsource
+        product: windows
+
+  # -------------------------------------------------------------- AWS CloudTrail
+  - id: ecs_aws_cloudtrail
+    type: field_name_mapping
+    mapping:
+      eventSource: event.provider
+      eventName: event.action
+      errorCode: aws.cloudtrail.error_code
+      errorMessage: aws.cloudtrail.error_message
+      sourceIPAddress: source.ip
+      userAgent: user_agent.original
+      awsRegion: cloud.region
+      eventType: aws.cloudtrail.event_type
+      userIdentity.type: aws.cloudtrail.user_identity.type
+      userIdentity.arn: aws.cloudtrail.user_identity.arn
+      userIdentity.userName: user.name
+    rule_conditions:
+      - type: logsource
+        product: aws
+
+  # --------------------------------------------- Serveurs web (taxonomie W3C)
+  - id: ecs_webserver
+    type: field_name_mapping
+    mapping:
+      c-ip: source.ip
+      c-useragent: user_agent.original
+      cs-method: http.request.method
+      cs-uri-stem: url.path
+      cs-uri-query: url.query
+      cs-uri: url.original
+      cs-referer: http.request.referrer
+      cs-host: url.domain
+      sc-status: http.response.status_code
+    rule_conditions:
+      - type: logsource
+        category: webserver

@@ -1,0 +1,170 @@
+# =============================================================================
+# Sources cloud / SaaS -> ECS (rejeu : siemctl replay --source cloudtrail|m365)
+#   - AWS CloudTrail : enregistrements de l'export {"Records": [...]}
+#   - Microsoft 365  : Unified Audit Log (export JSON)
+# Les champs d'origine sont conservés sous aws.cloudtrail.* / o365.audit.*.
+# Les objets imbriqués volumineux (requestParameters...) sont stockés en JSON
+# texte : leur contenu varie à chaque API, les indexer ferait exploser le mapping.
+# =============================================================================
+transforms:
+  cloudtrail_parse:
+    type: remap
+    inputs: [replay_router.cloudtrail]
+    source: |
+      raw = .
+      name = string(raw.eventName) ?? ""
+      ui = object(raw.userIdentity) ?? {}
+      . = filter(.) -> |_key, _value| { false }
+
+      ."@timestamp" = parse_timestamp(string(raw."@timestamp") ?? "", "%+") ??
+                      parse_timestamp(string(raw.eventTime) ?? "", "%+") ??
+                      now()
+      .event.ingested = now()
+      .event.kind = "event"
+      .event.module = "aws"
+      .event.dataset = "aws.cloudtrail"
+      .event.provider = raw.eventSource
+      .event.action = name
+      .event.id = raw.eventID
+      .ecs.version = "8.17.0"
+      .cloud.provider = "aws"
+      .cloud.region = raw.awsRegion
+      .cloud.account.id = raw.recipientAccountId
+      .user_agent.original = raw.userAgent
+
+      # sourceIPAddress : une IP, ou le nom d'un service AWS agissant pour l'utilisateur
+      src = string(raw.sourceIPAddress) ?? ""
+      if is_ipv4(src) || is_ipv6(src) {
+        .source.ip = src
+        .related.ip = [src]
+      } else if src != "" {
+        .source.domain = src
+      }
+
+      # Identité : utilisateur IAM, root, ou rôle assumé (nom de session en fin d'ARN)
+      arn = string(ui.arn) ?? ""
+      if ui.type == "Root" {
+        .user.name = "root"
+      } else if ui.userName != null {
+        .user.name = ui.userName
+      } else if arn != "" {
+        .user.name = split(arn, "/")[-1]
+      }
+      .user.id = ui.principalId
+      if .user.name != null { .related.user = [.user.name] }
+      .aws.cloudtrail.user_identity.type = ui.type
+      .aws.cloudtrail.user_identity.arn = ui.arn
+      .aws.cloudtrail.user_identity.access_key_id = ui.accessKeyId
+      .aws.cloudtrail.event_type = raw.eventType
+      .aws.cloudtrail.event_category = raw.eventCategory
+      .aws.cloudtrail.error_code = raw.errorCode
+      .aws.cloudtrail.error_message = raw.errorMessage
+      .aws.cloudtrail.read_only = raw.readOnly
+      if raw.requestParameters != null { .aws.cloudtrail.request_parameters = encode_json(raw.requestParameters) }
+      if raw.responseElements != null { .aws.cloudtrail.response_elements = encode_json(raw.responseElements) }
+      if raw.siem_replay != null {
+        .siem.replay = raw.siem_replay
+        .tags = ["replay"]
+      }
+
+      # Résultat : errorCode présent = échec ; ConsoleLogin indique son résultat à part
+      .event.outcome = if raw.errorCode != null { "failure" } else { "success" }
+      console_result = string(get(raw, ["responseElements", "ConsoleLogin"]) ?? "") ?? ""
+      if console_result == "Failure" { .event.outcome = "failure" }
+
+      # Catégorisation
+      if name == "ConsoleLogin" {
+        .event.category = ["authentication"]
+        .event.type = ["start"]
+      } else if includes(["StopLogging", "DeleteTrail", "UpdateTrail", "PutEventSelectors", "CreateTrail", "StartLogging"], name) {
+        .event.category = ["configuration"]
+        .event.type = if name == "DeleteTrail" { ["deletion"] } else { ["change"] }
+      } else if match(name, r'^(Create|Delete|Update|Attach|Detach|Put|Add|Remove)(User|Group|Role|LoginProfile|AccessKey|UserPolicy|RolePolicy|GroupPolicy|UserToGroup)') {
+        .event.category = ["iam"]
+        .event.type = if starts_with(name, "Create") {
+          ["creation"]
+        } else if starts_with(name, "Delete") {
+          ["deletion"]
+        } else {
+          ["change"]
+        }
+      }
+
+  m365_parse:
+    type: remap
+    inputs: [replay_router.m365]
+    source: |
+      raw = .
+      op = string(raw.Operation) ?? ""
+      . = filter(.) -> |_key, _value| { false }
+
+      # CreationTime est en UTC sans indication de fuseau
+      ."@timestamp" = parse_timestamp(string(raw."@timestamp") ?? "", "%+") ??
+                      parse_timestamp(string(raw.CreationTime) ?? "", "%Y-%m-%dT%H:%M:%S") ??
+                      now()
+      .event.ingested = now()
+      .event.kind = "event"
+      .event.module = "o365"
+      .event.dataset = "o365.audit"
+      .event.provider = raw.Workload
+      .event.action = op
+      .event.id = raw.Id
+      .ecs.version = "8.17.0"
+      .organization.id = raw.OrganizationId
+      .user.name = raw.UserId
+      .user.id = raw.UserKey
+      if .user.name != null { .related.user = [.user.name] }
+
+      status = string(raw.ResultStatus) ?? ""
+      if includes(["Succeeded", "Success", "True", "PartiallySucceeded"], status) {
+        .event.outcome = "success"
+      } else if includes(["Failed", "False"], status) {
+        .event.outcome = "failure"
+      }
+
+      # ClientIP : "1.2.3.4", "1.2.3.4:5678", "[2001:db8::1]:443" ou "2001:db8::1"
+      cip_raw = if raw.ClientIP != null { raw.ClientIP } else { raw.ClientIPAddress }
+      cip = string(cip_raw) ?? ""
+      if starts_with(cip, "[") {
+        bracketed = parse_regex(cip, r'^\[(?P<ip>[^\]]+)\]') ?? {}
+        cip = string(bracketed.ip) ?? ""
+      } else if !is_ipv6(cip) && contains(cip, ":") {
+        cip = string(split(cip, ":")[0]) ?? ""
+      }
+      if is_ipv4(cip) || is_ipv6(cip) {
+        .source.ip = cip
+        .related.ip = [cip]
+      }
+
+      # Parameters : [{Name, Value}, ...] -> {Name: Value} (testable par une règle)
+      params = {}
+      for_each(array(raw.Parameters) ?? []) -> |_i, p| {
+        pname = string(p.Name) ?? ""
+        if pname != "" { params = set(params, [pname], p.Value) ?? params }
+      }
+      .o365.audit.Parameters = params
+      .o365.audit.RecordType = raw.RecordType
+      .o365.audit.UserType = raw.UserType
+      .o365.audit.ObjectId = raw.ObjectId
+      .o365.audit.ResultStatus = raw.ResultStatus
+      .o365.audit.Workload = raw.Workload
+      if raw.siem_replay != null {
+        .siem.replay = raw.siem_replay
+        .tags = ["replay"]
+      }
+
+      # Catégorisation
+      if includes(["UserLoggedIn", "UserLoginFailed"], op) {
+        .event.category = ["authentication"]
+        .event.type = ["start"]
+        if op == "UserLoginFailed" { .event.outcome = "failure" }
+      } else if includes(["New-InboxRule", "Set-InboxRule", "UpdateInboxRules", "Set-Mailbox"], op) {
+        .event.category = ["configuration"]
+        .event.type = if op == "New-InboxRule" { ["creation"] } else { ["change"] }
+      } else if includes(["Add member to role.", "Add member to group."], op) {
+        .event.category = ["iam"]
+        .event.type = ["group", "change"]
+      } else if includes(["Add user.", "Delete user."], op) {
+        .event.category = ["iam"]
+        .event.type = if op == "Add user." { ["user", "creation"] } else { ["user", "deletion"] }
+      }

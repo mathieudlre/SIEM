@@ -1,0 +1,1 @@
+{"host":{"name":"victim-linux","os":{"type":"linux"}},"@timestamp":"2026-12-14T11:40:00.000Z","event":{"kind":"event","module":"suricata","dataset":"suricata.eve","category":["network","intrusion_detection"],"type":["allowed"],"action":"ids-alert","severity":2},"rule":{"id":"0","name":"ET SCAN pas une alerte"},"source":{"ip":"172.19.0.2"},"destination":{"ip":"172.19.0.3"}}

@@ -1,0 +1,223 @@
+# =============================================================================
+# Source Windows : Sysmon + journal Security (+ PowerShell) -> ECS
+#
+# Format d'entrée : JSON plat « à la NXLog » (champs EventData à la racine).
+#   - rejeu : siemctl replay --source windows (datasets OTRF Security-Datasets)
+#   - réel  : agent NXLog CE sur une VM Windows du lab, sortie om_http en JSON
+#             vers http://<hôte>:8080/windows (même format, même normalisation)
+#
+# Deux vues coexistent :
+#   - champs ECS (process.*, user.*, source.*...) : dashboards, corrélation ;
+#   - winlog.event_data.* : noms d'origine, pour les règles Sigma Windows.
+# =============================================================================
+transforms:
+  windows_parse:
+    type: remap
+    inputs: [replay_router.windows]
+    source: |
+      raw = .
+      eid = to_int(raw.EventID) ?? 0
+      channel = string(raw.Channel) ?? ""
+      hostname = string(raw.Hostname) ?? ""
+      is_sysmon = channel == "Microsoft-Windows-Sysmon/Operational"
+      is_security = channel == "Security"
+
+      # Données de l'événement sous leurs noms d'origine (sans l'enveloppe de transport)
+      envelope = ["Message", "EventID", "Channel", "Hostname", "SourceName", "@timestamp",
+                  "siem_replay", "replay_path", "source_type", "path", "timestamp",
+                  "EventReceivedTime", "SourceModuleName", "SourceModuleType"]
+      d = filter(raw) -> |key, _v| { !includes(envelope, key) }
+
+      . = filter(.) -> |_key, _value| { false }
+
+      # Horodatage : @timestamp (rejeu ou agent) > UtcTime (Sysmon, UTC) > réception
+      ."@timestamp" = parse_timestamp(string(raw."@timestamp") ?? "", "%+") ??
+                      parse_timestamp(string(raw.UtcTime) ?? "", "%Y-%m-%d %H:%M:%S%.3f") ??
+                      now()
+      .event.ingested = now()
+      .event.kind = "event"
+      .event.module = "windows"
+      .event.code = to_string(eid)
+      .event.provider = raw.SourceName
+      .event.dataset = if is_security {
+        "windows.security"
+      } else if is_sysmon {
+        "windows.sysmon_operational"
+      } else if contains(channel, "PowerShell") {
+        "windows.powershell"
+      } else {
+        "windows.other"
+      }
+      .ecs.version = "8.17.0"
+      .host.name = hostname
+      .host.os.type = "windows"
+      .message = raw.Message
+      .winlog.channel = channel
+      .winlog.event_id = eid
+      .winlog.computer_name = hostname
+      .winlog.provider_name = raw.SourceName
+      .winlog.event_data = d
+      if raw.siem_replay != null {
+        .siem.replay = raw.siem_replay
+        .tags = ["replay"]
+      }
+
+      # ---------------------------------------------------- création de processus
+      # Sysmon 1 et Security 4688 décrivent la même chose avec des noms différents
+      if (is_sysmon && eid == 1) || (is_security && eid == 4688) {
+        .event.category = ["process"]
+        .event.type = ["start"]
+        .event.action = "process-created"
+        exe = if d.Image != null { d.Image } else { d.NewProcessName }
+        .process.executable = exe
+        .process.name = split(string(exe) ?? "", "\\")[-1]
+        .process.command_line = d.CommandLine
+        .process.parent.executable = if d.ParentImage != null { d.ParentImage } else { d.ParentProcessName }
+        .process.parent.command_line = d.ParentCommandLine
+        pid_raw = if d.ProcessId != null { d.ProcessId } else { d.NewProcessId }
+        pid = string(pid_raw) ?? ""
+        if starts_with(pid, "0x") {
+          .process.pid = parse_int(slice(pid, 2) ?? "", 16) ?? null
+        } else if pid != "" {
+          .process.pid = to_int(pid) ?? null
+        }
+        # Sysmon : User = "DOMAINE\utilisateur" ; Security : SubjectUserName / SubjectDomainName
+        account = string(d.User) ?? ""
+        if account != "" {
+          parts = split(account, "\\")
+          if length(parts) == 2 {
+            .user.domain = parts[0]
+            .user.name = parts[1]
+          } else {
+            .user.name = account
+          }
+        } else {
+          .user.name = d.SubjectUserName
+          .user.domain = d.SubjectDomainName
+        }
+      }
+
+      # --------------------------------------------- connexion réseau (Sysmon 3)
+      if is_sysmon && eid == 3 {
+        .event.category = ["network"]
+        .event.type = ["connection", "start"]
+        .event.action = "network-connection"
+        .process.executable = d.Image
+        src = string(d.SourceIp) ?? ""
+        dst = string(d.DestinationIp) ?? ""
+        if is_ipv4(src) || is_ipv6(src) { .source.ip = src }
+        if is_ipv4(dst) || is_ipv6(dst) { .destination.ip = dst }
+        .source.port = to_int(d.SourcePort) ?? null
+        .destination.port = to_int(d.DestinationPort) ?? null
+        .destination.domain = d.DestinationHostname
+        .network.transport = downcase(string(d.Protocol) ?? "")
+      }
+
+      # ------------------------------------ accès à un processus (Sysmon 10, LSASS...)
+      if is_sysmon && eid == 10 {
+        .event.category = ["process"]
+        .event.type = ["access"]
+        .event.action = "process-accessed"
+        .process.executable = d.SourceImage
+        .process.pid = to_int(d.SourceProcessId) ?? null
+      }
+
+      # ----------------------------------------- création de fichier (Sysmon 11)
+      if is_sysmon && eid == 11 {
+        .event.category = ["file"]
+        .event.type = ["creation"]
+        .event.action = "file-created"
+        .file.path = d.TargetFilename
+        .process.executable = d.Image
+      }
+
+      # ------------------------------------------ registre (Sysmon 12, 13, 14)
+      if is_sysmon && includes([12, 13, 14], eid) {
+        .event.category = ["registry"]
+        .event.type = ["change"]
+        .event.action = "registry-modified"
+        .registry.path = d.TargetObject
+        if d.Details != null { .registry.data.strings = [d.Details] }
+        .process.executable = d.Image
+      }
+
+      # ---------------------------------------------- requête DNS (Sysmon 22)
+      if is_sysmon && eid == 22 {
+        .event.category = ["network"]
+        .event.type = ["protocol"]
+        .event.action = "dns-query"
+        .dns.question.name = d.QueryName
+        .process.executable = d.Image
+      }
+
+      # ------------------------------------------- ouvertures de session (4624/4625)
+      if is_security && includes([4624, 4625], eid) {
+        .event.category = ["authentication"]
+        .event.type = ["start"]
+        .event.action = if eid == 4624 { "logged-in" } else { "logon-failed" }
+        .event.outcome = if eid == 4624 { "success" } else { "failure" }
+        .user.name = d.TargetUserName
+        .user.domain = d.TargetDomainName
+        ip = string(d.IpAddress) ?? ""
+        if is_ipv4(ip) || is_ipv6(ip) { .source.ip = ip }
+        .source.port = to_int(d.IpPort) ?? null
+        .winlog.logon.type = d.LogonType
+      }
+
+      # ------------------------------------- gestion des comptes (Active Directory)
+      if is_security && includes([4720, 4722, 4725, 4726, 4738], eid) {
+        .event.category = ["iam"]
+        .event.outcome = "success"
+        # L'auteur est le "Subject", le compte modifié est la "Target"
+        .user.name = d.SubjectUserName
+        .user.domain = d.SubjectDomainName
+        .user.target.name = d.TargetUserName
+        .user.target.domain = d.TargetDomainName
+        if eid == 4720 {
+          .event.type = ["user", "creation"]
+          .event.action = "added-user-account"
+        } else if eid == 4726 {
+          .event.type = ["user", "deletion"]
+          .event.action = "deleted-user-account"
+        } else if eid == 4722 {
+          .event.type = ["user", "change"]
+          .event.action = "enabled-user-account"
+        } else if eid == 4725 {
+          .event.type = ["user", "change"]
+          .event.action = "disabled-user-account"
+        } else {
+          .event.type = ["user", "change"]
+          .event.action = "modified-user-account"
+        }
+      }
+      if is_security && includes([4728, 4732, 4756], eid) {
+        .event.category = ["iam"]
+        .event.type = ["group", "change"]
+        .event.action = "added-member-to-group"
+        .event.outcome = "success"
+        .user.name = d.SubjectUserName
+        .group.name = d.TargetUserName
+        .user.target.name = d.MemberName
+      }
+
+      # --------------------------------------------- journal d'audit effacé (1102)
+      if eid == 1102 {
+        .event.category = ["configuration"]
+        .event.type = ["deletion"]
+        .event.action = "audit-log-cleared"
+        .user.name = d.SubjectUserName
+      }
+
+      # -------------------------------------- bloc de script PowerShell (4104)
+      if eid == 4104 {
+        .event.category = ["process"]
+        .event.type = ["info"]
+        .event.action = "execute-scriptblock"
+        .powershell.file.script_block_text = d.ScriptBlockText
+      }
+
+      # related.* : toutes les IP et tous les comptes cités (recherche « tout sur X »)
+      users = compact([.user.name, .user.target.name])
+      if length(users) > 0 { .related.user = unique(users) }
+      ips = compact([.source.ip, .destination.ip])
+      if length(ips) > 0 { .related.ip = unique(ips) }

@@ -1,0 +1,29 @@
+title: Vidage de la mémoire de LSASS via comsvcs.dll MiniDump
+id: fe4d9e4c-c563-451c-82fe-4bd8032cb996
+status: experimental
+description: |
+  rundll32 appelle la fonction MiniDump de comsvcs.dll (bibliothèque Windows
+  légitime) pour écrire sur disque la mémoire d'un processus, en pratique celle
+  de LSASS qui contient les secrets des sessions ouvertes. Technique "living off
+  the land" : aucun outil à déposer. Testée sur le dataset réel OTRF
+  psh_lsass_memory_dump_comsvcs.
+references:
+  - https://attack.mitre.org/techniques/T1003/001/
+  - https://lolbas-project.github.io/lolbas/Libraries/comsvcs/
+author: SIEM lab
+date: 2026-12-14
+tags:
+  - attack.credential-access
+  - attack.t1003.001
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    CommandLine|contains|all:
+      - 'comsvcs'
+      - 'MiniDump'
+  condition: selection
+falsepositives:
+  - Aucun usage légitime courant
+level: high

@@ -1,0 +1,1 @@
+{"@timestamp":"2026-12-14T09:21:10.000Z","event":{"kind":"event","module":"aws","dataset":"aws.cloudtrail","provider":"cloudtrail.amazonaws.com","action":"StopLogging","outcome":"success","category":["configuration"]},"cloud":{"provider":"aws","region":"eu-west-3"},"user":{"name":"dev-alice"},"source":{"ip":"203.0.113.77"}}

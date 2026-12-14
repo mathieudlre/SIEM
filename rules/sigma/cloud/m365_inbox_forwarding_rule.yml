@@ -1,0 +1,32 @@
+title: Règle de boîte aux lettres transférant le courrier (Microsoft 365)
+id: bd6d8f0e-bfed-401a-a671-6f3e4def0ed4
+status: experimental
+description: |
+  Création ou modification d'une règle de boîte aux lettres qui transfère ou
+  redirige le courrier. Après la compromission d'un compte, c'est le moyen le
+  plus simple d'exfiltrer le courrier en continu, même après un changement de
+  mot de passe. Les Parameters du journal d'audit sont aplatis par Vector
+  (o365.audit.Parameters.<Nom>).
+references:
+  - https://attack.mitre.org/techniques/T1114/003/
+author: SIEM lab
+date: 2026-12-14
+tags:
+  - attack.collection
+  - attack.t1114.003
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection_operation:
+    event.action:
+      - New-InboxRule
+      - Set-InboxRule
+  selection_forward:
+    - o365.audit.Parameters.ForwardTo: '*'
+    - o365.audit.Parameters.ForwardAsAttachmentTo: '*'
+    - o365.audit.Parameters.RedirectTo: '*'
+  condition: all of selection_*
+falsepositives:
+  - Transfert légitime vers une boîte interne (délégation, absence)
+level: high

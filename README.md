@@ -11,7 +11,7 @@ Un SIEM de homelab pour apprendre. La collecte, le stockage et la visualisation 
 | 0 | Arborescence, compose minimal (OpenSearch, Dashboards, NATS), docs | ✅ |
 | 1 | Collecte Linux (syslog, auth, auditd rejoué) → Vector → ECS → OpenSearch + NATS | ✅ |
 | 2 | Moteur Rust : NATS → Sigma (3 règles) → alertes OpenSearch + NATS, métriques Prometheus | ✅ |
-| 3 | Sources Windows (rejeu), réseau, cloud, web | ⏳ |
+| 3 | Sources Windows (rejeu OTRF), CloudTrail, M365, nginx, firewall nftables, Suricata + 7 règles | ✅ |
 | 4 | Corrélation, ATT&CK, threat intel | ⏳ |
 | 5 | Alerting Discord + dashboards | ⏳ |
 | 6 | SOAR : playbooks, modes, rollback | ⏳ |
@@ -66,8 +66,9 @@ L'hôte a 31 Go ; la VM WSL2 de Docker Desktop en voit 16 Go.
 | siem-init | 64 Mo | 1 | S'arrête après l'initialisation |
 | siem-engine (Rust) | 256 Mo | 2 | Image d'environ 100 Mo (build multi-étapes) |
 | prometheus | 256 Mo | 2 | Rétention 7 jours |
-| suricata | 512 Mo | 3 | |
-| autres victimes, lab-agent | ~200 Mo | 3–6 | |
+| suricata | 768 Mo | 3 | ~435 Mo mesurés : règles ET Open en mémoire, 2 threads |
+| victim-web (nginx), lab-firewall | 64 Mo chacun | 3 | Moins de 5 Mo mesurés |
+| lab-agent (SOAR) | ~64 Mo | 6 | |
 | **Total socle (fin de projet)** | **≈ 6 Go** | | |
 | zeek (profil `zeek`) | 512 Mo | option | |
 | MISP (profil `misp`) | ≈ 3 Go | option | |
@@ -128,9 +129,60 @@ Pour explorer les événements : dans Dashboards, ouvre **Discover** et choisis 
 | Conteneur | Rôle | Réseau |
 |---|---|---|
 | `victim-linux` | Debian 13 avec sshd et rsyslog. Compte `alice` (mot de passe `LAB_VICTIM_PASSWORD`, sudo sans mot de passe) | `siem-lab` |
-| `attacker` | Alpine avec ssh, sshpass, nmap, hydra | `siem-lab` |
+| `victim-web` | nginx 1.30, logs d'accès en JSON envoyés en syslog UDP | espace réseau de `victim-linux` |
+| `lab-firewall` | nftables avec journalisation (NFLOG → ulogd2 → JSON). SSH et HTTP sont acceptés, tout le reste est refusé. Le set `blocklist4` sera utilisé par le SOAR | espace réseau de `victim-linux` |
+| `suricata` | Suricata 8.0.8 avec les règles ET Open (téléchargées au build) et 2 règles du lab (`collectors/suricata/local.rules`) | espace réseau de `victim-linux` |
+| `attacker` | Alpine avec ssh, sshpass, nmap (avec les scripts NSE), hydra, curl | `siem-lab` |
 
 Le réseau `siem-lab` est `internal` : il n'a aucune route vers Internet ni vers ton réseau local. Seul Vector est relié à la fois au lab et au backend du SIEM.
+
+**Un « serveur » fait de quatre conteneurs.** nginx, le firewall et Suricata partagent l'espace réseau de `victim-linux` (`network_mode: service:victim-linux`). Ils ont donc la même adresse IP, et **les capteurs voient tout le trafic qui arrive sur ce serveur**, exactement comme sur une machine réelle.
+
+Quelques attaques à lancer depuis l'attaquant, uniquement contre le lab :
+
+```powershell
+docker compose exec attacker nmap -sS -Pn -p 1-1000 victim-linux
+```
+
+Ce scan de ports laisse ses traces au firewall (un `FW-DROP` par port fermé) et déclenche l'alerte Suricata « LAB Scan de ports ».
+
+```powershell
+docker compose exec attacker nmap -Pn -p 80 --script http-title victim-linux
+```
+
+Ce scan web se repère à son User-Agent dans les logs nginx, et déclenche la signature ET Open « ET SCAN Possible Nmap User-Agent ».
+
+## Sources rejouées : Windows, AWS, Microsoft 365
+
+Windows ne tourne pas dans Docker, et le cloud n'est pas dans le lab. Ces sources sont donc **rejouées** avec `siemctl replay`, qui les envoie au point d'entrée HTTP de Vector (`127.0.0.1:8080`). Ce point d'entrée est authentifié (`REPLAY_PASSWORD` dans `.env`), car il est aussi joignable depuis le réseau du lab : sans mot de passe, l'attaquant pourrait y injecter de faux logs.
+
+Depuis le dossier `engine` :
+
+```powershell
+cargo run -q --release -p siemctl -- replay --source windows ..\tests\samples\windows\powershell_encoded.json
+```
+
+```powershell
+cargo run -q --release -p siemctl -- replay --source cloudtrail ..\tests\samples\cloudtrail\disable_logging.json
+```
+
+```powershell
+cargo run -q --release -p siemctl -- replay --source m365 ..\tests\samples\m365\inbox_forwarding.json
+```
+
+| Source | Échantillons versionnés (synthétiques) | Données réelles |
+|---|---|---|
+| Windows (Security, Sysmon, PowerShell) | `tests/samples/windows/` : PowerShell `-Enc`, création de compte AD, bruteforce de sessions | `./scripts/fetch_datasets.ps1` télécharge des datasets [OTRF Security-Datasets](https://github.com/OTRF/Security-Datasets) (licence MIT, figés sur un commit) dans `datasets/otrf/` |
+| AWS CloudTrail | `tests/samples/cloudtrail/` : `StopLogging`, `DeleteTrail`, utilisateur IAM administrateur | Tout export `{"Records": [...]}` |
+| Microsoft 365 | `tests/samples/m365/` : règle de transfert du courrier | Tout export JSON du journal d'audit unifié |
+
+**Horodatage.** Chaque événement rejoué est horodaté **au moment de l'envoi**, et son heure d'origine est conservée dans `siem.replay.original_timestamp`. On ne recale pas les heures d'origine, parce que dans les datasets Windows `TimeCreated` est souvent en heure locale alors que `UtcTime` (Sysmon) est en UTC : un recalage mélangerait les deux fuseaux.
+
+**Brancher une vraie VM Windows** (option non testée dans ce dépôt, faute de VM) :
+1. installer Sysmon et NXLog CE ;
+2. configurer une sortie `om_http` qui envoie du JSON vers `http://<hôte>:8080/windows`, en authentification basic avec l'utilisateur `replay`.
+
+Le format plat de NXLog est celui des datasets OTRF : la même normalisation s'applique. Il faudra aussi exposer le port 8080 au réseau de la VM, alors qu'il n'est lié qu'à `127.0.0.1` par défaut.
 
 Pour se connecter à la victime à la main, depuis l'attaquant :
 
@@ -152,7 +204,7 @@ dashboards/   saved objects NDJSON, politiques ISM, index templates
 datasets/     scripts de téléchargement des jeux publics (données non versionnées)
 lab/          conteneurs du lab : victimes, attaquant, lab-agent
 scripts/      simulate_attacks.sh, chargement des dashboards, vérifications
-tests/        cas de détection (doit / ne doit pas déclencher)
+tests/        detection/ : cas de détection (doit / ne doit pas déclencher) ; samples/ : échantillons de rejeu
 docs/         notes de conception
 ```
 
@@ -254,6 +306,11 @@ Cette procédure sera rédigée à la phase 6.
 | `password … is weak` au premier démarrage | Mot de passe admin trop simple | Le renforcer dans `.env`, puis lancer `docker compose down -v` (cela **efface les données**) et `up -d` |
 | `required variable … is missing` | Le fichier `.env` est absent ou incomplet | `Copy-Item .env.example .env`, puis remplir les valeurs |
 | Vector : `authorization violation` (NATS) ou erreur 401 (OpenSearch) alors que le mot de passe est bon | Depuis la version 0.63, Vector **n'interpole plus** `${VAR}` par défaut : il envoie la chaîne littérale | Utiliser les secrets : `SECRET[docker.<nom>]`, avec un `secrets:` Compose (déjà en place ici) |
+| `siemctl replay` : `401 Unauthorized` | Mot de passe du point d'entrée de rejeu incorrect | Vérifier `REPLAY_PASSWORD` dans `.env` (le service `vector` doit avoir été recréé après un changement) |
+| Une transformation Vector passe `test_vector.ps1`, mais Vector refuse de démarrer | `vector test` ne compile que les transformations exercées par un test | `docker compose run --rm --no-deps --entrypoint vector vector validate --no-environment '/etc/vector/conf.d/*.yaml'` |
+| `nmap --script …` ne produit aucun résultat de script | Sous Alpine, les scripts NSE sont dans des paquets séparés | Ils sont installés dans l'image `attacker` (`nmap-scripts`, `nmap-nselibs`) : `docker compose build attacker` |
+| Suricata consomme beaucoup de mémoire | Les règles ET Open sont chargées en mémoire, et il crée un thread par cœur par défaut | `detect.profile=low` et `af-packet.0.threads=2` (déjà en place) ; pour mettre à jour les règles : `docker compose build suricata` |
+| `lab-firewall` : `Could not nice process` ou `scheduler configuration failed` | ulogd tente d'augmenter sa priorité, ce que le conteneur refuse | Sans conséquence : la journalisation fonctionne |
 | `vector` ne démarre pas : `service "siem-init" didn't complete successfully` | L'initialisation a échoué | `docker compose logs siem-init`, puis relancer `docker compose run --rm siem-init` (sans risque, il est idempotent) |
 | `auditctl : Operation not permitted` dans un conteneur | Restriction du noyau (namespace PID initial) sous Docker Desktop | Normal : auditd est rejoué (voir « Le lab »). Utiliser une vraie VM pour un auditd réel |
 | Un champ est de type `keyword` au lieu de `ip` ou `date` | L'index existait avant la mise à jour du template | Le template ne s'applique qu'aux nouveaux index : attendre l'index du lendemain, ou supprimer l'index du jour (données de lab) |

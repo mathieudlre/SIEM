@@ -6,34 +6,57 @@
 #
 # Chaque entrée : les conditions ECS (toutes requises ; une liste = l'une des
 # valeurs ; un champ tableau ECS correspond s'il CONTIENT la valeur) et le
-# logsource attribué. Les entrées s'appliquent toutes : un événement peut
-# recevoir une category ET un service.
+# logsource attribué. Toutes les entrées vraies s'appliquent, DANS L'ORDRE :
+# une entrée plus bas peut remplacer une valeur posée plus haut.
 logsources:
-  - when:
-      host.os.type: linux
-    set:
-      product: linux
+  # --------------------------------------------------------------- Linux
+  - when: { host.os.type: linux }
+    set: { product: linux }
+  - when: { host.os.type: linux, event.category: process, event.type: start }
+    set: { category: process_creation }
+  - when: { host.os.type: linux, event.dataset: system.auth }
+    set: { service: auth }
+  - when: { host.os.type: linux, event.dataset: system.syslog }
+    set: { service: syslog }
+  - when: { event.module: auditd }
+    set: { service: auditd }
 
-  - when:
-      host.os.type: linux
-      event.category: process
-      event.type: start
-    set:
-      category: process_creation
+  # ------------------------------------------------------------- Windows
+  - when: { host.os.type: windows }
+    set: { product: windows }
+  - when: { host.os.type: windows, event.category: process, event.type: start }
+    set: { category: process_creation }
+  - when: { winlog.channel: Security }
+    set: { service: security }
+  - when: { winlog.channel: Microsoft-Windows-Sysmon/Operational }
+    set: { service: sysmon }
+  - when: { winlog.channel: [Microsoft-Windows-PowerShell/Operational, Windows PowerShell] }
+    set: { service: powershell }
+  - when: { winlog.channel: Microsoft-Windows-Sysmon/Operational, event.code: "3" }
+    set: { category: network_connection }
+  - when: { winlog.channel: Microsoft-Windows-Sysmon/Operational, event.code: "10" }
+    set: { category: process_access }
+  - when: { winlog.channel: Microsoft-Windows-Sysmon/Operational, event.code: "11" }
+    set: { category: file_event }
+  - when: { winlog.channel: Microsoft-Windows-Sysmon/Operational, event.code: ["12", "13", "14"] }
+    set: { category: registry_event }
+  - when: { winlog.channel: Microsoft-Windows-Sysmon/Operational, event.code: "22" }
+    set: { category: dns_query }
+  - when: { event.code: "4104", event.module: windows }
+    set: { category: ps_script }
 
-  - when:
-      host.os.type: linux
-      event.dataset: system.auth
-    set:
-      service: auth
+  # ---------------------------------------------------------- Cloud / SaaS
+  - when: { event.dataset: aws.cloudtrail }
+    set: { product: aws, service: cloudtrail }
+  - when: { event.dataset: o365.audit }
+    set: { product: m365, service: audit }
 
-  - when:
-      host.os.type: linux
-      event.dataset: system.syslog
-    set:
-      service: syslog
+  # ------------------------------------------------------------------ Web
+  - when: { event.dataset: nginx.access }
+    set: { category: webserver }
 
-  - when:
-      event.module: auditd
-    set:
-      service: auditd
+  # --------------------------------------------- Réseau (après Linux : remplace product)
+  - when: { event.module: suricata }
+    set: { product: suricata, service: eve }
+  - when: { event.module: firewall }
+    set: { product: firewall, service: nftables }

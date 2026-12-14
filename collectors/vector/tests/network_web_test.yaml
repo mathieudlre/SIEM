@@ -1,0 +1,132 @@
+# Tests des normalisations nginx, firewall nftables (ulogd2) et Suricata -> ECS.
+tests:
+  - name: "nginx : accès JSON via syslog, scanner (User-Agent Nmap), 404"
+    inputs:
+      - insert_at: nginx_parse
+        type: log
+        log_fields:
+          appname: nginx
+          hostname: 3f2a9c1b7d4e
+          message: '{"time":"2026-12-14T11:00:00+00:00","server_name":"victim-linux","remote_addr":"172.19.0.2","remote_port":"41234","method":"GET","uri":"/admin/?id=1","path":"/admin/","query":"id=1","protocol":"HTTP/1.1","status":404,"bytes":153,"referer":"-","user_agent":"Mozilla/5.0 (compatible; Nmap Scripting Engine; https://nmap.org/book/nse.html)","request_time":0.002,"host":"victim-linux","server_port":"80"}'
+    outputs:
+      - extract_from: nginx_parse
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.event.module, "nginx")
+              assert_eq!(.host.name, "victim-linux")
+              assert_eq!(.event.category, ["web"])
+              assert_eq!(.event.outcome, "failure")
+              assert_eq!(.http.response.status_code, 404)
+              assert_eq!(.http.request.method, "GET")
+              assert_eq!(.http.version, "1.1")
+              assert_eq!(.url.path, "/admin/")
+              assert_eq!(.url.query, "id=1")
+              assert_eq!(.source.ip, "172.19.0.2")
+              assert_eq!(.destination.port, 80)
+              assert!(contains(string!(.user_agent.original), "Nmap Scripting Engine"))
+              assert!(!exists(.http.request.referrer))
+              assert_eq!(.event.duration, 2000000)
+
+  - name: "NÉGATIF : nginx message non JSON -> étiqueté, pas de champ HTTP"
+    inputs:
+      - insert_at: nginx_parse
+        type: log
+        log_fields:
+          appname: nginx
+          hostname: victim-linux
+          message: "2026/12/14 11:00:00 [error] 12#12: *1 open() failed"
+    outputs:
+      - extract_from: nginx_parse
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.tags, ["nginx_unparsed"])
+              assert!(!exists(.http.response.status_code))
+
+  - name: "firewall : paquet refusé (FW-DROP), format réel ulogd2"
+    inputs:
+      - insert_at: firewall_parse
+        type: log
+        log_fields:
+          message: '{"timestamp": "2026-12-14T11:32:45.156795", "dvc": "Netfilter", "oob.prefix": "FW-DROP", "oob.family": 2, "oob.in": "eth0", "oob.out": "", "ip.protocol": 6, "src_port": 43570, "dest_port": 3389, "tcp.syn": 1, "src_ip": "172.19.0.2", "dest_ip": "172.19.0.3"}'
+    outputs:
+      - extract_from: firewall_parse
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.event.module, "firewall")
+              assert_eq!(.event.type, ["connection", "denied"])
+              assert_eq!(.event.action, "drop")
+              assert_eq!(.event.outcome, "failure")
+              assert_eq!(.source.ip, "172.19.0.2")
+              assert_eq!(.destination.port, 3389)
+              assert_eq!(.network.transport, "tcp")
+              assert_eq!(.network.type, "ipv4")
+              assert_eq!(.observer.ingress.interface.name, "eth0")
+              assert_eq!(to_unix_timestamp(timestamp!(."@timestamp")), 1797247965)
+
+  - name: "firewall : connexion acceptée (FW-ACCEPT)"
+    inputs:
+      - insert_at: firewall_parse
+        type: log
+        log_fields:
+          message: '{"timestamp": "2026-12-14T11:33:00.000000", "oob.prefix": "FW-ACCEPT", "oob.family": 2, "ip.protocol": 6, "src_ip": "172.19.0.2", "dest_ip": "172.19.0.3", "src_port": 50000, "dest_port": 22}'
+    outputs:
+      - extract_from: firewall_parse
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.event.type, ["connection", "allowed"])
+              assert_eq!(.event.outcome, "success")
+
+  - name: "Suricata : alerte IDS -> event.kind alert, rule.*"
+    inputs:
+      - insert_at: suricata_parse
+        type: log
+        log_fields:
+          message: '{"timestamp":"2026-12-14T11:40:00.123456+0000","flow_id":123,"in_iface":"eth0","event_type":"alert","src_ip":"172.19.0.2","src_port":44000,"dest_ip":"172.19.0.3","dest_port":80,"proto":"TCP","app_proto":"http","host":"victim-linux","alert":{"action":"allowed","gid":1,"signature_id":2024364,"rev":4,"signature":"ET SCAN Possible Nmap User-Agent Observed","category":"Web Application Attack","severity":1}}'
+    outputs:
+      - extract_from: suricata_parse
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.event.kind, "alert")
+              assert_eq!(.event.category, ["network", "intrusion_detection"])
+              assert_eq!(.event.type, ["allowed"])
+              assert_eq!(.rule.id, "2024364")
+              assert_eq!(.rule.name, "ET SCAN Possible Nmap User-Agent Observed")
+              assert_eq!(.event.severity, 1)
+              assert_eq!(.network.transport, "tcp")
+              assert_eq!(.network.protocol, "http")
+              assert_eq!(.host.name, "victim-linux")
+
+  - name: "Suricata : flux -> octets et paquets cumulés"
+    inputs:
+      - insert_at: suricata_parse
+        type: log
+        log_fields:
+          message: '{"timestamp":"2026-12-14T11:41:00.000000+0000","event_type":"flow","src_ip":"172.19.0.2","src_port":44001,"dest_ip":"172.19.0.3","dest_port":22,"proto":"TCP","app_proto":"ssh","flow":{"pkts_toserver":10,"pkts_toclient":8,"bytes_toserver":1500,"bytes_toclient":2500,"state":"closed","reason":"timeout"}}'
+    outputs:
+      - extract_from: suricata_parse
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.event.kind, "event")
+              assert_eq!(.event.action, "network-flow")
+              assert_eq!(.network.bytes, 4000)
+              assert_eq!(.network.packets, 18)
+
+  - name: "Suricata : DNS au format EVE v3 (queries[])"
+    inputs:
+      - insert_at: suricata_parse
+        type: log
+        log_fields:
+          message: '{"timestamp":"2026-12-14T11:42:00.000000+0000","event_type":"dns","src_ip":"172.19.0.3","dest_ip":"172.19.0.1","proto":"UDP","dns":{"version":3,"type":"request","queries":[{"rrname":"evil.example","rrtype":"A"}]}}'
+    outputs:
+      - extract_from: suricata_parse
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.dns.question.name, "evil.example")
+              assert_eq!(.network.transport, "udp")

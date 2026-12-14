@@ -1,0 +1,1 @@
+{"@timestamp":"2026-12-14T09:33:40.000Z","event":{"kind":"event","module":"o365","dataset":"o365.audit","provider":"Exchange","action":"Set-Mailbox","outcome":"success","category":["configuration"]},"user":{"name":"carol@lab.example"},"o365":{"audit":{"Parameters":{"ForwardingSmtpAddress":"x@y.example"}}}}

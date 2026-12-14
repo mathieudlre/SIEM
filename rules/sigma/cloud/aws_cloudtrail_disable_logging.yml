@@ -1,0 +1,31 @@
+title: Désactivation ou suppression de la journalisation AWS CloudTrail
+id: 1e481e1b-8c3b-4035-ac92-c6124edb1960
+status: experimental
+description: |
+  Arrêt, suppression ou modification d'un trail CloudTrail : l'attaquant
+  aveugle la surveillance du compte AWS avant d'agir. Champs CloudTrail
+  d'origine (eventSource, eventName), comme dans les règles AWS de SigmaHQ :
+  le pipeline de mapping les traduit en ECS.
+references:
+  - https://attack.mitre.org/techniques/T1562/008/
+  - https://docs.aws.amazon.com/awscloudtrail/latest/APIReference/API_StopLogging.html
+author: SIEM lab
+date: 2026-12-14
+tags:
+  - attack.defense-evasion
+  - attack.t1562.008
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventSource: cloudtrail.amazonaws.com
+    eventName:
+      - StopLogging
+      - DeleteTrail
+      - UpdateTrail
+      - PutEventSelectors
+  condition: selection
+falsepositives:
+  - Modification planifiée de la configuration des trails (infrastructure as code)
+level: high

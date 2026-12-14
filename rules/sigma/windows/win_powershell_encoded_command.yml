@@ -1,0 +1,39 @@
+title: PowerShell lancé avec une commande encodée en Base64
+id: d9bda2c7-65d6-450d-bc1e-fa51f534e1cd
+status: experimental
+description: |
+  PowerShell accepte une commande encodée en Base64 (UTF-16LE) avec -EncodedCommand
+  et ses abréviations (-enc, -ec, -e). C'est le moyen le plus courant de passer un
+  script entier sur une seule ligne en échappant aux filtres naïfs sur la ligne
+  de commande. Rare en usage interactif légitime.
+references:
+  - https://attack.mitre.org/techniques/T1059/001/
+  - https://attack.mitre.org/techniques/T1027/
+author: SIEM lab
+date: 2026-12-14
+tags:
+  - attack.execution
+  - attack.t1059.001
+  - attack.defense-evasion
+  - attack.t1027
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection_image:
+    Image|endswith:
+      - '\powershell.exe'
+      - '\pwsh.exe'
+  selection_encoded:
+    # Sigma compare sans tenir compte de la casse : -Enc, -ENC... sont couverts
+    CommandLine|contains:
+      - ' -e '
+      - ' -ec '
+      - ' -en '
+      - ' -enc '
+      - ' -enco'
+      - ' -encodedcommand '
+  condition: all of selection_*
+falsepositives:
+  - Outils d'administration ou de déploiement qui encodent leurs scripts (SCCM, certains agents)
+level: high

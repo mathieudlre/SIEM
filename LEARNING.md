@@ -52,6 +52,27 @@ Prise seule, aucune ligne ne suffit pour détecter quoi que ce soit. La transfor
 - Tests unitaires Vector : https://vector.dev/docs/reference/configuration/unit-tests/
 - Format des enregistrements auditd : https://github.com/linux-audit/audit-documentation/wiki
 
+### Ce qu'on a appris en phase 3
+
+**Garder deux vues de chaque événement.** La normalisation ECS sert à comparer des sources différentes : un `user.name` reste un `user.name`, qu'il vienne de Windows, de CloudTrail ou de sshd. Mais les champs propres à une source (`GrantedAccess` dans Sysmon, `requestParameters` dans CloudTrail) n'ont pas d'équivalent ECS. On les garde donc sous leur nom d'origine (`winlog.event_data.*`, `aws.cloudtrail.*`). Les règles Sigma de la communauté, écrites avec ces noms, fonctionnent alors telles quelles.
+
+**Ne jamais faire confiance à la forme d'un champ.** Dans les données réelles, on trouve des IP qui valent `-`, des PID en hexadécimal (`0x12d8`), des heures en fuseau local sans indication de fuseau, des `ClientIP` avec un port (`[2001:db8::1]:443`). Chaque cas est traité, et testé, à la normalisation. Et dans OpenSearch, `ignore_malformed` fait qu'une valeur inattendue fait perdre **un champ**, et non l'événement entier.
+
+**Une alerte d'IDS est déjà une détection.** Suricata classe le trafic avec ses propres signatures, et ses alertes portent `event.kind: alert`. Le SIEM ne les refait pas : il les **promeut**, avec une règle Sigma qui y ajoute le contexte ATT&CK. Elles suivent alors le même circuit que les autres alertes (notification, réponse).
+
+**Le point d'entrée des logs est une surface d'attaque.** Un attaquant qui peut écrire dans le SIEM peut y noyer ses traces sous de faux événements, ou faire déclencher de fausses alertes : on parle d'empoisonnement de logs. Le point d'entrée HTTP de rejeu exige donc un mot de passe, même dans le lab.
+
+**Un test qui passe n'est pas forcément un test qui vérifie.** Deux pièges rencontrés dans cette phase :
+- le scan nmap NSE ne lançait aucun script, parce que les paquets NSE manquaient. La vérification passait quand même, grâce à une autre requête (sqlmap) qui déclenchait la même règle ;
+- un contrôle « Firefox ne doit pas alerter » ne pouvait jamais échouer, parce que la requête ne renvoyait pas le champ testé.
+
+La parade : exiger la détection **précise** attendue, et vérifier qu'un test peut échouer.
+
+- ECS, champs `event.*` : https://www.elastic.co/docs/reference/ecs/ecs-event
+- Suricata, format EVE JSON : https://docs.suricata.io/en/latest/output/eve/eve-json-format.html
+- OTRF Security-Datasets : https://securitydatasets.com/
+- nftables, journalisation : https://wiki.nftables.org/wiki-nftables/index.php/Logging_traffic
+
 ## 3. Sigma
 
 Sigma est un **format de règles de détection générique**, écrit en YAML. C'est l'équivalent pour les logs de ce que YARA est pour les fichiers. Une règle décrit :
