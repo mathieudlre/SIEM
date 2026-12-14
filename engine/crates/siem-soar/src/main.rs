@@ -94,9 +94,13 @@ async fn main() -> Result<()> {
 
     let store = backends::Store::new(
         &env_or("OPENSEARCH_URL", "https://opensearch:9200"),
-        &env_or("OPENSEARCH_USER", "admin"),
+        &env_or("OPENSEARCH_USER", "siem-soar"),
         &secret("OPENSEARCH_PASSWORD")?,
-        env_or("OPENSEARCH_TLS_INSECURE", "true") == "true",
+        std::env::var("OPENSEARCH_CA_FILE")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .as_deref(),
+        env_or("OPENSEARCH_TLS_INSECURE", "false") == "true",
     )?;
     let soar = Arc::new(soar::Soar {
         playbooks,

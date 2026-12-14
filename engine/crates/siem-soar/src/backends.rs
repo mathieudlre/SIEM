@@ -17,11 +17,22 @@ pub struct Store {
 }
 
 impl Store {
-    pub fn new(url: &str, user: &str, password: &str, tls_insecure: bool) -> Result<Self> {
-        let http = reqwest::Client::builder()
+    /// `ca_file` : autorité du lab ; le certificat d'OpenSearch est alors vérifié
+    pub fn new(
+        url: &str,
+        user: &str,
+        password: &str,
+        ca_file: Option<&str>,
+        tls_insecure: bool,
+    ) -> Result<Self> {
+        let mut builder = reqwest::Client::builder()
             .danger_accept_invalid_certs(tls_insecure)
-            .timeout(Duration::from_secs(15))
-            .build()?;
+            .timeout(Duration::from_secs(15));
+        if let Some(path) = ca_file {
+            let pem = std::fs::read(path).with_context(|| format!("lecture de la CA {path}"))?;
+            builder = builder.add_root_certificate(reqwest::Certificate::from_pem(&pem)?);
+        }
+        let http = builder.build()?;
         Ok(Store {
             http,
             url: url.trim_end_matches('/').into(),

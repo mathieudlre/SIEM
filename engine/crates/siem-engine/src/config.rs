@@ -21,6 +21,8 @@ pub struct Config {
     pub opensearch_user: String,
     pub opensearch_password: String,
     pub opensearch_tls_insecure: bool,
+    /// Autorité de certification du lab (OPENSEARCH_CA_FILE)
+    pub opensearch_ca_file: Option<PathBuf>,
     pub rules_dir: PathBuf,
     pub pipeline_file: PathBuf,
     pub logsources_file: PathBuf,
@@ -61,9 +63,13 @@ impl Config {
             batch_size: parse("BATCH_SIZE", 256)?,
             batch_wait: Duration::from_millis(parse("BATCH_WAIT_MS", 1000)?),
             opensearch_url: var_or("OPENSEARCH_URL", "https://opensearch:9200"),
-            opensearch_user: var_or("OPENSEARCH_USER", "admin"),
+            opensearch_user: var_or("OPENSEARCH_USER", "siem-engine"),
             opensearch_password: secret("OPENSEARCH_PASSWORD")?,
-            opensearch_tls_insecure: parse("OPENSEARCH_TLS_INSECURE", true)?,
+            opensearch_tls_insecure: parse("OPENSEARCH_TLS_INSECURE", false)?,
+            opensearch_ca_file: std::env::var("OPENSEARCH_CA_FILE")
+                .ok()
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from),
             rules_dir: rules_root.join("sigma"),
             pipeline_file: rules_root.join("mappings/ecs.yml"),
             logsources_file: rules_root.join("mappings/logsources.yml"),

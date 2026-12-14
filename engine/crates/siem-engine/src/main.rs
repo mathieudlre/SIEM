@@ -64,6 +64,7 @@ async fn main() -> Result<()> {
         &cfg.opensearch_url,
         &cfg.opensearch_user,
         &cfg.opensearch_password,
+        cfg.opensearch_ca_file.as_deref(),
         cfg.opensearch_tls_insecure,
     )?;
 

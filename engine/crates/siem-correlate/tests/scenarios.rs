@@ -93,6 +93,48 @@ fn correlation_scenarios_produce_expected_alerts() {
     eprintln!("{scenarios} scénarios de corrélation vérifiés");
 }
 
+/// Chaque corrélation du dépôt doit avoir au moins un scénario où elle se
+/// déclenche ET un où elle doit rester muette : ajouter une corrélation sans ses
+/// deux scénarios fait échouer `cargo test`.
+#[test]
+fn every_correlation_has_positive_and_negative_scenarios() {
+    let root = repo_root();
+    let defs = load_correlations(&root.join("rules/sigma")).unwrap();
+    let mut seen: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    for e in std::fs::read_dir(root.join("tests/correlation")).unwrap() {
+        let dir = e.unwrap().path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let expect: Expect =
+            serde_saphyr::from_str(&std::fs::read_to_string(dir.join("expect.yml")).unwrap())
+                .unwrap();
+        for (rule, n) in expect.expect {
+            let entry = seen.entry(rule).or_default();
+            if n > 0 { entry.0 += 1 } else { entry.1 += 1 }
+        }
+    }
+    let mut missing = vec![];
+    for d in &defs {
+        let key = d.name.clone().unwrap_or(d.id.clone());
+        let (pos, neg) = seen
+            .get(&key)
+            .or_else(|| seen.get(&d.id))
+            .copied()
+            .unwrap_or_default();
+        if pos == 0 || neg == 0 {
+            missing.push(format!(
+                "{key} : {pos} scénario(s) positif(s), {neg} négatif(s)"
+            ));
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "couverture insuffisante :\n{}",
+        missing.join("\n")
+    );
+}
+
 #[test]
 fn base_rules_are_silent_but_correlations_are_not() {
     let defs = load_correlations(&repo_root().join("rules/sigma")).unwrap();

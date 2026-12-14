@@ -1,7 +1,7 @@
 # =============================================================================
 # SIEM hybride de lab
 #
-# Budget mémoire (phase 5) : ~6,3 Go
+# Budget mémoire (phase 7) : ~6,4 Go
 #   opensearch            3072 Mo (heap 1536 Mo)
 #   opensearch-dashboards 1024 Mo
 #   suricata               768 Mo (règles ET Open chargées en mémoire)
@@ -9,18 +9,19 @@
 #   vector                 256 Mo
 #   siem-engine            256 Mo (moteur Rust)
 #   siem-notify             64 Mo (notifications Rust)
+#   siem-soar               64 Mo (réponse Rust)
 #   mailpit                 64 Mo (SMTP du lab)
 #   prometheus             256 Mo
-#   victim-linux            96 Mo
+#   victim-linux           128 Mo (avec lab-agent)
 #   victim-web (nginx)      64 Mo
 #   lab-firewall            64 Mo
 #   attacker                64 Mo
-#   siem-init               64 Mo (s'arrête après l'initialisation)
+#   siem-init, certs-init   64 Mo chacun (s'arrêtent après l'initialisation)
 #
 # Réseaux :
 #   siem-backend : services du SIEM
 #   siem-lab     : victimes + attaquant, "internal" (aucun accès Internet) ;
-#                  seul Vector est relié aux deux réseaux.
+#                  seuls Vector (logs) et siem-soar (agents) sont reliés aux deux réseaux.
 #   victim-web, lab-firewall et suricata partagent l'espace réseau de
 #   victim-linux (network_mode: service:victim-linux) : même IP, ils voient
 #   tout le trafic qui arrive sur ce "serveur".
@@ -28,6 +29,15 @@
 # Tous les ports sont liés à 127.0.0.1 : rien n'est exposé sur ton réseau.
 # =============================================================================
 name: siem-lab
+
+# Durcissement des services maison (phase 7) : utilisateur non root (image), aucune
+# capacité Linux, pas d'élévation de privilèges (setuid). Pas de read_only : Compose
+# COPIE les secrets « environment: » dans le conteneur, ce qu'un système de fichiers
+# en lecture seule interdit. Les fichiers système appartenant à root, le service ne
+# peut de toute façon pas les modifier.
+x-hardened: &hardened
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
 
 x-logging: &default-logging
   driver: json-file
@@ -37,18 +47,37 @@ x-logging: &default-logging
 
 services:
   # ---------------------------------------------------------------------------
+  # Autorité de certification du lab (one-shot) : certificats TLS dans le volume
+  # « certs », jamais dans git. Renouvelés automatiquement avant expiration.
+  # ---------------------------------------------------------------------------
+  certs-init:
+    build: ./config/init
+    image: siem-lab/init:dev
+    container_name: siem-certs-init
+    entrypoint: ["/certs.sh"]
+    volumes:
+      - certs:/certs
+    network_mode: none            # n'a besoin d'aucun réseau
+    mem_limit: 64m
+    restart: "no"
+    logging: *default-logging
+
+  # ---------------------------------------------------------------------------
   # Stockage et recherche
   # ---------------------------------------------------------------------------
   opensearch:
     image: opensearchproject/opensearch:3.10.0
     container_name: siem-opensearch
+    security_opt: ["no-new-privileges:true"]
     environment:
       - cluster.name=siem-lab
       - node.name=siem-opensearch
       - discovery.type=single-node          # un seul nœud, pas d'élection
       - bootstrap.memory_lock=true          # pas de swap pour la heap JVM
       - OPENSEARCH_JAVA_OPTS=-Xms${OPENSEARCH_HEAP:-1536m} -Xmx${OPENSEARCH_HEAP:-1536m}
-      - OPENSEARCH_INITIAL_ADMIN_PASSWORD=${OPENSEARCH_ADMIN_PASSWORD:?définir OPENSEARCH_ADMIN_PASSWORD dans .env}
+      # Pas de configuration de démo (certificats et comptes aux secrets publics) :
+      # certificats de la CA du lab (config/opensearch/opensearch.yml), comptes par siem-init
+      - DISABLE_INSTALL_DEMO_CONFIG=true
       # Seuils disque adaptés à un PC (bloque l'écriture avant de remplir le disque)
       - cluster.routing.allocation.disk.watermark.low=85%
       - cluster.routing.allocation.disk.watermark.high=90%
@@ -59,12 +88,22 @@ services:
     mem_limit: 3g
     volumes:
       - opensearch-data:/usr/share/opensearch/data
+      - ./config/opensearch/opensearch.yml:/usr/share/opensearch/config/opensearch.yml:ro
+      - type: volume                  # certificat et clé du nœud seulement
+        source: certs
+        target: /usr/share/opensearch/config/certs
+        read_only: true
+        volume: { subpath: opensearch }
     ports:
       - "127.0.0.1:9200:9200"
     networks: [siem]
+    depends_on:
+      certs-init:
+        condition: service_completed_successfully
     healthcheck:
-      # $$ : échappe le $ pour que la variable soit lue DANS le conteneur
-      test: ["CMD-SHELL", "curl -sk -u admin:$$OPENSEARCH_INITIAL_ADMIN_PASSWORD https://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
+      # Sans identifiants : 401 = HTTPS servi ET sécurité initialisée (503 sinon).
+      # Le certificat est vérifié par la CA du lab (pas de -k).
+      test: ["CMD-SHELL", "curl -s --cacert /usr/share/opensearch/config/certs/ca.crt -o /dev/null -w '%{http_code}' https://localhost:9200/ | grep -qE '200|401'"]
       interval: 15s
       timeout: 10s
       retries: 20
@@ -75,18 +114,28 @@ services:
   opensearch-dashboards:
     image: opensearchproject/opensearch-dashboards:3.10.0
     container_name: siem-dashboards
+    security_opt: ["no-new-privileges:true"]
     environment:
       - OPENSEARCH_HOSTS=["https://opensearch:9200"]
-      - OPENSEARCH_USERNAME=admin
-      - OPENSEARCH_PASSWORD=${OPENSEARCH_ADMIN_PASSWORD}
-      - OPENSEARCH_SSL_VERIFICATIONMODE=none   # certificats de démo auto-signés (durci en phase 7)
+      # Compte serveur de Dashboards : nom imposé par OpenSearch, mot de passe secret (siem-init)
+      - OPENSEARCH_USERNAME=kibanaserver
+      - OPENSEARCH_PASSWORD=${OPENSEARCH_DASHBOARDS_PASSWORD:?définir OPENSEARCH_DASHBOARDS_PASSWORD dans .env}
+      - OPENSEARCH_SSL_VERIFICATIONMODE=full
+      - OPENSEARCH_SSL_CERTIFICATEAUTHORITIES=["/etc/siem/ca/ca.crt"]
+    volumes:
+      - &lab-ca
+        type: volume                  # certificat PUBLIC de la CA du lab, rien d'autre
+        source: certs
+        target: /etc/siem/ca
+        read_only: true
+        volume: { subpath: public }
     mem_limit: 1g
     ports:
       - "127.0.0.1:5601:5601"
     networks: [siem]
     depends_on:
-      opensearch:
-        condition: service_healthy
+      siem-init:
+        condition: service_completed_successfully   # le mot de passe de kibanaserver doit être fixé
     healthcheck:
       test: ["CMD-SHELL", "curl -s -o /dev/null -w '%{http_code}' http://localhost:5601/api/status | grep -qE '200|401'"]
       interval: 15s
@@ -102,6 +151,7 @@ services:
   nats:
     image: nats:2.15.3-alpine
     container_name: siem-nats
+    security_opt: ["no-new-privileges:true"]
     command: ["-c", "/etc/nats/nats-server.conf"]
     environment:
       - NATS_VECTOR_PASSWORD=${NATS_VECTOR_PASSWORD:?définir NATS_VECTOR_PASSWORD dans .env}
@@ -132,7 +182,11 @@ services:
     image: siem-lab/init:dev
     container_name: siem-init
     environment:
-      - OPENSEARCH_ADMIN_PASSWORD=${OPENSEARCH_ADMIN_PASSWORD}
+      - OPENSEARCH_ADMIN_PASSWORD=${OPENSEARCH_ADMIN_PASSWORD:?définir OPENSEARCH_ADMIN_PASSWORD dans .env}
+      - OPENSEARCH_VECTOR_PASSWORD=${OPENSEARCH_VECTOR_PASSWORD:?définir OPENSEARCH_VECTOR_PASSWORD dans .env}
+      - OPENSEARCH_ENGINE_PASSWORD=${OPENSEARCH_ENGINE_PASSWORD:?définir OPENSEARCH_ENGINE_PASSWORD dans .env}
+      - OPENSEARCH_SOAR_PASSWORD=${OPENSEARCH_SOAR_PASSWORD:?définir OPENSEARCH_SOAR_PASSWORD dans .env}
+      - OPENSEARCH_DASHBOARDS_PASSWORD=${OPENSEARCH_DASHBOARDS_PASSWORD:?définir OPENSEARCH_DASHBOARDS_PASSWORD dans .env}
       - NATS_ENGINE_PASSWORD=${NATS_ENGINE_PASSWORD}
       - EVENTS_RETENTION_DAYS=${EVENTS_RETENTION_DAYS:-14}
       - EVENTS_STREAM_MAX_AGE=${EVENTS_STREAM_MAX_AGE:-24h}
@@ -141,6 +195,11 @@ services:
     volumes:
       - ./dashboards/index-templates:/templates:ro
       - ./dashboards/ism:/ism:ro
+      - type: volume                  # certificat du super-administrateur OpenSearch
+        source: certs
+        target: /certs
+        read_only: true
+        volume: { subpath: admin }
     mem_limit: 64m
     networks: [siem]
     depends_on:
@@ -157,15 +216,17 @@ services:
   vector:
     image: timberio/vector:0.63.0-debian
     container_name: siem-vector
+    security_opt: ["no-new-privileges:true"]
     command: ["--config", "/etc/vector/conf.d/*.yaml"]
     environment:
       - VECTOR_LOG=info
     # Mots de passe lus par le backend de secrets de Vector (/run/secrets/<nom>)
     secrets:
-      - opensearch_admin_password
+      - opensearch_vector_password
       - nats_vector_password
       - replay_password
     volumes:
+      - *lab-ca
       - ./collectors/vector:/etc/vector:ro
       - vector-data:/var/lib/vector         # buffers disque des sorties
       - firewall-logs:/var/log/lab-firewall:ro
@@ -195,14 +256,15 @@ services:
     build: ./engine
     image: siem-lab/engine:dev
     container_name: siem-engine
+    <<: *hardened
     environment:
       - NATS_URL=nats://nats:4222
       - NATS_USER=engine
       - NATS_PASSWORD_FILE=/run/secrets/nats_engine_password
       - OPENSEARCH_URL=https://opensearch:9200
-      - OPENSEARCH_USER=admin
-      - OPENSEARCH_PASSWORD_FILE=/run/secrets/opensearch_admin_password
-      - OPENSEARCH_TLS_INSECURE=true     # certificat de démo (durci en phase 7)
+      - OPENSEARCH_USER=siem-engine      # compte dédié : écrit siem-alerts-* et siem-health-*
+      - OPENSEARCH_PASSWORD_FILE=/run/secrets/opensearch_engine_password
+      - OPENSEARCH_CA_FILE=/etc/siem/ca/ca.crt
       - SIEM_RULES_ROOT=/etc/siem/rules
       - METRICS_ADDR=0.0.0.0:9100
       - RUST_LOG=info
@@ -213,11 +275,12 @@ services:
       - MISP_API_KEY_FILE=/run/secrets/misp_api_key
     secrets:
       - nats_engine_password
-      - opensearch_admin_password
+      - opensearch_engine_password
       - abuseipdb_api_key
       - otx_api_key
       - misp_api_key
     volumes:
+      - *lab-ca
       - ./rules:/etc/siem/rules:ro         # règles modifiables sans reconstruire l'image
     mem_limit: 256m
     ports:
@@ -245,6 +308,7 @@ services:
         BIN: siem-notify
     image: siem-lab/notify:dev
     container_name: siem-notify
+    <<: *hardened
     environment:
       - NATS_URL=nats://nats:4222
       - NATS_USER=notifier
@@ -288,14 +352,15 @@ services:
         BIN: siem-soar
     image: siem-lab/soar:dev
     container_name: siem-soar
+    <<: *hardened
     environment:
       - NATS_URL=nats://nats:4222
       - NATS_USER=soar
       - NATS_PASSWORD_FILE=/run/secrets/nats_soar_password
       - OPENSEARCH_URL=https://opensearch:9200
-      - OPENSEARCH_USER=admin
-      - OPENSEARCH_PASSWORD_FILE=/run/secrets/opensearch_admin_password
-      - OPENSEARCH_TLS_INSECURE=true
+      - OPENSEARCH_USER=siem-soar         # compte dédié : index siem-soar-actions seulement
+      - OPENSEARCH_PASSWORD_FILE=/run/secrets/opensearch_soar_password
+      - OPENSEARCH_CA_FILE=/etc/siem/ca/ca.crt
       # Plafond global : dry-run par défaut, rien n'est exécuté
       - SOAR_MAX_MODE=${SOAR_MAX_MODE:-dry-run}
       - SOAR_APPROVAL_TTL_SECS=${SOAR_APPROVAL_TTL_SECS:-3600}
@@ -310,10 +375,11 @@ services:
       - RUST_LOG=info
     secrets:
       - nats_soar_password
-      - opensearch_admin_password
+      - opensearch_soar_password
       - lab_agent_token
       - soar_api_token
     volumes:
+      - *lab-ca
       - ./rules:/etc/siem/rules:ro
       - ./playbooks:/etc/siem/playbooks:ro
     mem_limit: 64m
@@ -339,6 +405,8 @@ services:
   mailpit:
     image: axllent/mailpit:v1.35.1
     container_name: siem-mailpit
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     environment:
       - MP_MAX_MESSAGES=500
     mem_limit: 64m
@@ -370,6 +438,8 @@ services:
   prometheus:
     image: prom/prometheus:v3.17.0
     container_name: siem-prometheus
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.retention.time=7d
@@ -494,12 +564,18 @@ volumes:
   prometheus-data:
   firewall-logs:
   suricata-logs:
+  certs:                      # CA et certificats du lab (certs-init)
 
 # Secrets Compose alimentés par les variables de .env, montés en fichiers
 # dans /run/secrets/ des seuls services qui les déclarent.
 secrets:
-  opensearch_admin_password:
-    environment: OPENSEARCH_ADMIN_PASSWORD
+  # Comptes OpenSearch dédiés (phase 7) : chaque service n'écrit que SES index
+  opensearch_vector_password:
+    environment: OPENSEARCH_VECTOR_PASSWORD
+  opensearch_engine_password:
+    environment: OPENSEARCH_ENGINE_PASSWORD
+  opensearch_soar_password:
+    environment: OPENSEARCH_SOAR_PASSWORD
   nats_vector_password:
     environment: NATS_VECTOR_PASSWORD
   nats_engine_password:

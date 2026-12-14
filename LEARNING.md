@@ -223,6 +223,30 @@ SOAR (*Security Orchestration, Automation and Response*) consiste à automatiser
 - Webhooks Discord : https://discord.com/developers/docs/resources/webhook
 - Annulation dans `tokio::select!` : https://tokio.rs/tokio/tutorial/select#cancellation
 
+## 6 ter. Tester et durcir un SIEM
+
+**Un test de détection a deux moitiés.** Vérifier qu'une règle se déclenche ne suffit pas : une règle qui se déclenche sur *tout* passe aussi ce test. Il faut toujours l'événement voisin qui ne doit **pas** la déclencher, celui qui teste la précision (le compte machine `WS01$`, l'échec isolé, le même port répété). Le dépôt l'impose : sans ses deux cas, une règle fait échouer `cargo test`. La même exigence vaut pour chaque corrélation.
+
+**Tester l'outil, pas seulement les règles.** Les règles du lab n'utilisent qu'une partie de Sigma. La matrice `sigma_features.rs` éprouve chaque modificateur et chaque forme de condition, un par un. La prochaine règle importée de SigmaHQ (avec `|base64offset` ou `|cidr`) fonctionnera donc, et une mise à jour de `rsigma` qui casserait un modificateur sera repérée **avant** qu'une détection ne se taise en silence.
+
+**Simuler l'adversaire, à la manière d'Atomic Red Team.** Un test par technique ATT&CK, court, reproductible et sans charge réelle, permet de vérifier la chaîne de bout en bout : collecte, normalisation, détection, alerte. C'est aussi la base de la *detection engineering* : on mesure la couverture technique par technique. Un garde-fou est indispensable : le script vérifie le label `siem.lab=true` et le réseau `internal` avant de lancer quoi que ce soit, et aucune cible n'est paramétrable.
+
+**TLS sans vérification ne protège presque de rien.** Avec `verify_certificate: false`, la connexion est chiffrée, mais n'importe qui sur le chemin peut se faire passer pour OpenSearch et récolter les mots de passe. Une **CA privée** règle le problème : chaque client fait confiance à ce seul certificat racine et vérifie le nom (`opensearch`) inscrit dans le certificat du serveur. La clé de la CA ne quitte pas le conteneur qui l'a créée, et chaque service ne monte que son sous-dossier du volume (`volume.subpath`).
+
+**Le moindre privilège limite la casse.** Avec un compte `admin` partagé, la compromission de n'importe quel collecteur donne tout : effacer les preuves, forger des alertes, créer des comptes. Avec un compte par service, Vector compromis ne peut qu'**ajouter** des événements. Le moteur ne peut pas supprimer d'index, et le SOAR ne lit que son propre journal. C'est ce que vérifie `check_phase7.ps1`, qui attend des **403**.
+
+**Les secrets de démo sont des secrets publics.** La configuration de démo d'OpenSearch crée des comptes dont les mots de passe sont dans la documentation (`kibanaserver`/`kibanaserver`). Le compte `kibanaserver` est même « réservé » : seul un super-administrateur authentifié par **certificat** (`admin_dn`) peut le modifier, d'où le certificat `siem-admin`, que seul `siem-init` possède. On ne peut pas non plus le remplacer par un compte au nom de son choix : OpenSearch accorde les droits du serveur Dashboards au compte **nommé** dans sa configuration de sécurité, que l'API refuse de modifier. Le compte garde donc son nom, mais reçoit un mot de passe secret. Les autres comptes de démo sont supprimés.
+
+**Un conteneur durci limite ce qu'un attaquant peut faire après une faille.** Avec un utilisateur non root, il ne peut modifier aucun fichier système. Sans capacités Linux, il ne peut ni manipuler le réseau ni changer de propriétaire de fichier. Avec `no-new-privileges`, un binaire setuid ne l'élève pas en root. Pour un service qui ne fait que lire NATS et écrire en HTTP, ces réglages ne coûtent rien. Un piège rencontré : `read_only: true` empêche Docker Compose de **copier** dans le conteneur les secrets définis par `environment:`. Les services ne démarraient plus (`/run/secrets/... : No such file`). Un durcissement se teste comme le reste.
+
+**Chercher ses propres secrets.** Le meilleur moyen de savoir si un mot de passe a fui dans git, c'est de le chercher : `check_phase7.ps1` prend chaque valeur de `.env` et la cherche (`git grep -F`) dans tous les fichiers versionnés.
+
+- Atomic Red Team : https://github.com/redcanaryco/atomic-red-team
+- Sécurité d'OpenSearch, certificats : https://docs.opensearch.org/latest/security/configuration/tls/
+- Super-administrateur et comptes réservés : https://docs.opensearch.org/latest/security/access-control/api/#reserved-and-hidden-resources
+- Docker, options de sécurité (`cap_drop`, `no-new-privileges`, `read_only`) : https://docs.docker.com/reference/compose-file/services/
+- OWASP Docker Security Cheat Sheet : https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html
+
 ## 7. Les briques utilisées
 
 | Brique | Rôle | Documentation |

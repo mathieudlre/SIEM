@@ -81,8 +81,11 @@ Test-Step 'Contenu d''une alerte (ECS + ATT&CK)' {
         @{ term  = @{ 'rule.id' = '5c9385ea-b88d-4260-afdd-2afdec343b00' } } ) } } } | ConvertTo-Json -Depth 10 -Compress)
     $a = $r.hits.hits[0]._source
     if ($a.event.kind -ne 'alert') { throw "event.kind=$($a.event.kind)" }
-    if ($a.threat.technique.id -notcontains 'T1059.004') { throw "technique=$($a.threat.technique.id -join ',')" }
-    "kind=$($a.event.kind), sévérité=$($a.event.severity), techniques=$($a.threat.technique.id -join ','), commande=« $($a.process.command_line) »"
+    # ECS (depuis la phase 4) : technique parente dans threat.technique.id, sous-technique
+    # dans threat.technique.subtechnique.id
+    $sub = @($a.threat.technique.subtechnique.id) + @($a.threat.technique.id)
+    if ($sub -notcontains 'T1059.004') { throw "techniques=$($a.threat.technique.id -join ','), sous-techniques=$($a.threat.technique.subtechnique.id -join ',')" }
+    "kind=$($a.event.kind), sévérité=$($a.event.severity), techniques=$($a.threat.technique.id -join ','), sous-techniques=$($a.threat.technique.subtechnique.id -join ','), commande=« $($a.process.command_line) »"
 }
 
 Test-Step 'Pas de doublon (id d''alerte unique)' {
@@ -94,11 +97,14 @@ Test-Step 'Pas de doublon (id d''alerte unique)' {
 
 Test-Step 'Métriques Prometheus du moteur' {
     $m = (Invoke-WebRequest -UseBasicParsing http://localhost:9100/metrics).Content
-    foreach ($name in 'siem_events_received_total', 'siem_alerts_total', 'siem_detection_duration_seconds', 'siem_rules_loaded 3') {
+    foreach ($name in 'siem_events_received_total', 'siem_alerts_total', 'siem_detection_duration_seconds', 'siem_rules_loaded') {
         if ($m -notmatch [regex]::Escape($name)) { throw "métrique absente : $name" }
     }
+    # Nombre de règles : celui du dépôt (3 en phase 2, davantage ensuite)
+    $rules = [int][regex]::Match($m, '(?m)^siem_rules_loaded (\d+)').Groups[1].Value
+    if ($rules -lt 3) { throw "seulement $rules règle(s) chargée(s)" }
     $events = ([regex]::Matches($m, '(?m)^siem_events_received_total\{[^}]*\} (\d+)') | ForEach-Object { [int]$_.Groups[1].Value } | Measure-Object -Sum).Sum
-    "$events événements traités, 3 règles chargées"
+    "$events événements traités, $rules règles chargées"
 }
 
 Test-Step 'Prometheus scrape le moteur et Vector' {

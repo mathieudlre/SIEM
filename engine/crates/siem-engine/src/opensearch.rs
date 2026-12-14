@@ -16,12 +16,24 @@ pub struct OpenSearch {
 }
 
 impl OpenSearch {
-    pub fn new(url: &str, user: &str, password: &str, tls_insecure: bool) -> Result<Self> {
-        let http = reqwest::Client::builder()
-            // Certificat de démo auto-signé d'OpenSearch (durci en phase 7)
+    /// `ca_file` : certificat de l'autorité du lab (certs-init) ; le certificat
+    /// d'OpenSearch est alors VÉRIFIÉ. `tls_insecure` ne sert qu'au dépannage.
+    pub fn new(
+        url: &str,
+        user: &str,
+        password: &str,
+        ca_file: Option<&std::path::Path>,
+        tls_insecure: bool,
+    ) -> Result<Self> {
+        let mut builder = reqwest::Client::builder()
             .danger_accept_invalid_certs(tls_insecure)
-            .timeout(std::time::Duration::from_secs(30))
-            .build()?;
+            .timeout(std::time::Duration::from_secs(30));
+        if let Some(path) = ca_file {
+            let pem = std::fs::read(path)
+                .with_context(|| format!("lecture de la CA {}", path.display()))?;
+            builder = builder.add_root_certificate(reqwest::Certificate::from_pem(&pem)?);
+        }
+        let http = builder.build()?;
         Ok(OpenSearch {
             http,
             url: url.trim_end_matches('/').to_owned(),

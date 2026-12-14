@@ -1,0 +1,36 @@
+# Configuration d'OpenSearch (phase 7) : certificats de la CA du lab (certs-init)
+# à la place des certificats de démo. La configuration de démo est désactivée
+# (DISABLE_INSTALL_DEMO_CONFIG=true dans docker-compose.yml).
+# Les autres réglages (nom du cluster, mémoire, seuils disque) sont passés par
+# variables d'environnement dans docker-compose.yml.
+network.host: 0.0.0.0
+
+# --- TLS (chemins relatifs à config/ ; volume certs, sous-dossier opensearch) ---
+plugins.security.ssl.transport.pemcert_filepath: certs/node.crt
+plugins.security.ssl.transport.pemkey_filepath: certs/node.key
+plugins.security.ssl.transport.pemtrustedcas_filepath: certs/ca.crt
+plugins.security.ssl.transport.enforce_hostname_verification: false
+plugins.security.ssl.http.enabled: true
+plugins.security.ssl.http.pemcert_filepath: certs/node.crt
+plugins.security.ssl.http.pemkey_filepath: certs/node.key
+plugins.security.ssl.http.pemtrustedcas_filepath: certs/ca.crt
+
+# --- Identités par certificat ------------------------------------------------------
+# Super-administrateur : authentifié par SON CERTIFICAT, il peut modifier les
+# comptes et rôles réservés. Seul siem-init possède sa clé.
+plugins.security.authcz.admin_dn:
+  - "CN=siem-admin,OU=lab,O=SIEM-lab"
+# Nœuds du cluster (un seul ici)
+plugins.security.nodes_dn:
+  - "CN=opensearch,OU=lab,O=SIEM-lab"
+
+# --- Sécurité ----------------------------------------------------------------------
+# Premier démarrage (volume vide) : initialise l'index de sécurité avec les fichiers
+# de l'image ; siem-init fixe ensuite le mot de passe admin et crée les comptes.
+plugins.security.allow_default_init_securityindex: true
+# Journal d'audit d'OpenSearch (qui a lu ou modifié quoi), index security-auditlog-*
+plugins.security.audit.type: internal_opensearch
+plugins.security.enable_snapshot_restore_privilege: true
+plugins.security.check_snapshot_restore_write_privileges: true
+plugins.security.restapi.roles_enabled: ["all_access", "security_rest_api_access"]
+plugins.security.system_indices.enabled: true

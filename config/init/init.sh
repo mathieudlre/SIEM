@@ -4,7 +4,9 @@
 set -eu
 
 OS="https://opensearch:9200"
-CURL="curl -sk -u admin:${OPENSEARCH_ADMIN_PASSWORD} -H Content-Type:application/json"
+# Authentification par le CERTIFICAT du super-administrateur (admin_dn), et
+# vérification du certificat d'OpenSearch par la CA du lab : pas de -k.
+CURL="curl -s --cacert /certs/ca.crt --cert /certs/admin.crt --key /certs/admin.key -H Content-Type:application/json"
 RETENTION="${EVENTS_RETENTION_DAYS:-14}"
 
 log() { echo "[siem-init] $*"; }
@@ -17,6 +19,54 @@ for i in $(seq 1 60); do
 done
 log "OpenSearch prêt"
 
+# --- 1 bis. Comptes : un par service, avec le minimum de droits ---------------
+SEC="$OS/_plugins/_security/api"
+put_sec() {   # put_sec <ressource> <json>
+  res="$(printf '%s' "$2" | $CURL -X PUT "$SEC/$1" --data-binary @-)"
+  echo "$res" | grep -qE '"status":"(OK|CREATED)"' || { log "sécurité $1 : ERREUR $res"; exit 1; }
+}
+user() {      # user <nom> <mot de passe> <description>
+  [ -n "$2" ] || { log "mot de passe vide pour $1 (voir .env)"; exit 1; }
+  put_sec "internalusers/$1" "$(jq -n --arg p "$2" --arg d "$3" '{password: $p, description: $d}')"
+}
+# Rôle d'écriture : lire l'état du cluster, écrire en _bulk dans SES index
+writer_role() {   # writer_role <rôle> <motifs d'index JSON>
+  put_sec "roles/$1" "$(jq -n --argjson idx "$2" '{
+    cluster_permissions: ["cluster_monitor", "cluster_composite_ops"],
+    index_permissions: [{index_patterns: $idx, allowed_actions: ["crud", "create_index", "indices:admin/mapping/put"]}]}')"
+}
+
+# admin : le compte HUMAIN (Dashboards, scripts de vérification). Son mot de passe
+# est (re)fixé ici : indispensable après un premier démarrage sans config de démo.
+put_sec internalusers/admin "$(jq -n --arg p "$OPENSEARCH_ADMIN_PASSWORD" \
+  '{password: $p, backend_roles: ["admin"], description: "Administrateur humain du lab"}')"
+
+writer_role siem_vector '["siem-events-*"]'
+writer_role siem_engine '["siem-alerts-*", "siem-health-*"]'
+writer_role siem_soar   '["siem-soar-actions"]'
+user siem-vector     "$OPENSEARCH_VECTOR_PASSWORD"     "Vector : écrit les événements"
+user siem-engine     "$OPENSEARCH_ENGINE_PASSWORD"     "Moteur : écrit les alertes et la santé"
+user siem-soar       "$OPENSEARCH_SOAR_PASSWORD"       "SOAR : journal des actions de réponse"
+# Serveur Dashboards : OpenSearch accorde des droits spéciaux sur les index système
+# (.kibana...) au compte NOMMÉ dans sa configuration (kibana.server_username,
+# « kibanaserver »), non modifiable par l'API. On garde donc ce nom, mais son mot
+# de passe de démo (public) est remplacé par un secret aléatoire.
+user kibanaserver    "$OPENSEARCH_DASHBOARDS_PASSWORD" "Serveur OpenSearch Dashboards"
+put_sec rolesmapping/siem_vector '{"users": ["siem-vector"]}'
+put_sec rolesmapping/siem_engine '{"users": ["siem-engine"]}'
+put_sec rolesmapping/siem_soar   '{"users": ["siem-soar"]}'
+put_sec rolesmapping/kibana_server '{"users": ["kibanaserver"]}'
+log "comptes de service : siem-vector, siem-engine, siem-soar ; kibanaserver (Dashboards) avec un mot de passe secret"
+
+# Autres comptes de la configuration de démo : mots de passe PUBLICS, jamais utilisés ici
+for u in kibanaro logstash readall snapshotrestore anomalyadmin; do
+  code="$($CURL -o /dev/null -w '%{http_code}' -X DELETE "$SEC/internalusers/$u")"
+  case "$code" in
+    200) log "compte de démo '$u' supprimé" ;;
+    404) ;;
+    *) log "suppression de '$u' : HTTP $code"; exit 1 ;;
+  esac
+done
 # --- 2. Index templates (PUT = création ou remplacement) ----------------------
 for f in /templates/*.json; do
   name="$(basename "$f" .json)"

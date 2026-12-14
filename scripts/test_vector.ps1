@@ -8,7 +8,7 @@ $image = 'timberio/vector:0.63.0-debian'
 $secrets = Join-Path ([IO.Path]::GetTempPath()) ('vector-test-secrets-' + [guid]::NewGuid())
 New-Item -ItemType Directory $secrets | Out-Null
 try {
-    foreach ($s in 'opensearch_admin_password', 'nats_vector_password', 'replay_password') {
+    foreach ($s in 'opensearch_vector_password', 'nats_vector_password', 'replay_password') {
         [IO.File]::WriteAllText((Join-Path $secrets $s), 'secret-de-test')
     }
     docker run --rm `

@@ -15,7 +15,7 @@ Un SIEM de homelab pour apprendre. La collecte, le stockage et la visualisation 
 | 4 | Corrélation avec état (seuils, valeurs distinctes, séquences), ATT&CK v20, threat intel, score de risque | ✅ |
 | 5 | Notifications (regroupement, Discord, email), 4 dashboards versionnés, santé de la pipeline | ✅ |
 | 6 | SOAR : playbooks YAML, modes dry-run / approval / auto, validation humaine, journal, retour arrière, agent de réponse | ✅ |
-| 7 | Tests et durcissement | ⏳ |
+| 7 | Tests et durcissement : matrice Sigma, couverture imposée, `simulate_attacks.sh`, CA et TLS vérifié, comptes à moindre privilège, conteneurs durcis | ✅ |
 
 ## Architecture
 
@@ -66,7 +66,7 @@ L'hôte a 31 Go ; la VM WSL2 de Docker Desktop en voit 16 Go.
 | vector | 256 Mo | 1 | ~50 Mo mesurés |
 | victim-linux | 128 Mo | 1 | ~5 Mo mesurés, plus `lab-agent` (phase 6, ~3 Mo) |
 | attacker | 64 Mo | 1 | |
-| siem-init | 64 Mo | 1 | S'arrête après l'initialisation |
+| siem-init, certs-init | 64 Mo chacun | 1, 7 | S'arrêtent après l'initialisation |
 | siem-engine (Rust) | 256 Mo | 2 | Image d'environ 100 Mo (build multi-étapes) |
 | prometheus | 256 Mo | 2 | Rétention 7 jours |
 | siem-notify (Rust) | 64 Mo | 5 | Notifications |
@@ -83,10 +83,10 @@ L'hôte a 31 Go ; la VM WSL2 de Docker Desktop en voit 16 Go.
 Prérequis : Docker Desktop (backend WSL2), avec au moins 8 Go alloués à sa VM.
 
 ```powershell
-Copy-Item .env.example .env
+./scripts/init_env.ps1
 ```
 
-Ensuite, édite `.env` et remplace chaque `CHANGE_ME` par une valeur forte. Le mot de passe d'OpenSearch doit comporter une majuscule, une minuscule, un chiffre et un caractère spécial. Évite le caractère `$`, que Docker Compose interprète.
+Ce script crée `.env` à partir de `.env.example` et remplace chaque `CHANGE_ME` par un secret aléatoire. Il ne modifie **jamais** une valeur déjà renseignée et n'affiche aucun secret : on peut le relancer après une mise à jour qui ajoute des clés. Pour choisir ses propres valeurs, copier `.env.example` en `.env` et l'éditer à la main. Le mot de passe d'OpenSearch doit alors comporter une majuscule, une minuscule, un chiffre et un caractère spécial. Il faut éviter le caractère `$`, que Docker Compose interprète.
 
 ```powershell
 docker compose up -d
@@ -101,7 +101,7 @@ Au bout d'environ une minute, les trois services doivent être à l'état `healt
 | Interface | URL | Identifiants |
 |---|---|---|
 | OpenSearch Dashboards | http://localhost:5601 | `admin` / `OPENSEARCH_ADMIN_PASSWORD` |
-| API OpenSearch | https://localhost:9200 (certificat auto-signé) | idem |
+| API OpenSearch | https://localhost:9200 (certificat de la CA du lab, voir « Tests et durcissement ») | idem |
 | Monitoring NATS | http://localhost:8222 | — |
 | Prometheus | http://localhost:9090 | — |
 | Emails d'alerte (Mailpit) | http://localhost:8025 | — |
@@ -204,7 +204,7 @@ docker compose exec attacker ssh alice@victim-linux
 
 ```
 collectors/   configs Vector (VRL par source), Suricata, Zeek
-config/       configs des services du socle (NATS, conteneur siem-init)
+config/       configs des services du socle (OpenSearch, NATS, Prometheus, conteneurs siem-init et certs-init)
 engine/       workspace Cargo du moteur Rust
 rules/        sigma/, correlation/, mappings/ (champs Sigma → ECS)
 playbooks/    playbooks SOAR en YAML
@@ -541,6 +541,99 @@ docker compose logs siem-soar | Select-String 'playbook chargé'
 
 Une **nouvelle sorte d'action** demande deux modifications : l'agent (`engine/crates/lab-agent`, une route et sa commande inverse) et `ActionKind` dans `siem-soar`.
 
+## Tests et durcissement
+
+### Les tests
+
+Depuis le dossier `engine` :
+
+```powershell
+cargo test
+```
+
+| Niveau | Où | Ce qui est garanti |
+|---|---|---|
+| Règles de détection | `tests/detection/<règle>/match_*.json`, `nomatch_*.json` | **Chaque** règle a au moins un événement qui la déclenche et un qui ne doit pas. Une règle ajoutée sans ses deux cas fait échouer `cargo test` |
+| Fonctionnalités Sigma | `engine/crates/siem-sigma/tests/sigma_features.rs` | Chaque **type** de détection, isolément : valeur exacte, listes, jokers, `contains`, `startswith`, `endswith`, `contains\|all`, `re`, `cidr`, `base64offset`, `gt`, champ tableau, `null`, `and not`, `1 of`, `all of`, parenthèses, logsource |
+| Corrélations | `tests/correlation/<scénario>/` | **Chaque** corrélation a un scénario où elle se déclenche et un où elle reste muette (fenêtre glissante, entité distincte, ordre de la séquence…) |
+| Moteurs internes | tests unitaires de chaque crate | Fenêtres, silence après déclenchement, chaînage, risque, ATT&CK, threat intel (serveurs simulés), notifications, playbooks, agent |
+| Normalisation | `collectors/vector/tests/` | Chaque parseur produit l'ECS attendu (`./scripts/test_vector.ps1`) |
+
+`cargo clippy --all-targets -- -D warnings` et `cargo fmt --check` ne doivent rien signaler.
+
+### Simuler des attaques
+
+```powershell
+bash scripts/simulate_attacks.sh
+```
+
+Le script s'inspire d'[Atomic Red Team](https://github.com/redcanaryco/atomic-red-team) : un test court par technique ATT&CK, puis le résumé des alertes produites.
+
+| Scénario | Technique | Méthode |
+|---|---|---|
+| `bruteforce` | T1110.001 | **Réel** : hydra, de l'attaquant vers `victim-linux` |
+| `portscan` | T1046 | **Réel** : nmap |
+| `powershell` | T1059.001 | Rejeu Sysmon : PowerShell `-Enc` |
+| `ad-account` | T1136.002 | Rejeu Security 4720 |
+| `malicious-ip` | T1078 | Rejeu : échecs puis succès depuis une IP d'IOC |
+| `cloudtrail` | T1685.002 | Rejeu CloudTrail : `StopLogging`, `DeleteTrail` |
+
+On peut n'en lancer que certains : `bash scripts/simulate_attacks.sh portscan cloudtrail`. **Aucune cible n'est paramétrable.** Avant de commencer, le script vérifie le label `siem.lab=true` de l'attaquant et de la victime, ainsi que le caractère `internal` du réseau `siem-lab`. Il ne demande que `bash` (Git Bash sous Windows) et `docker` : `curl` et `jq` viennent de l'image `siem-lab/init`.
+
+### TLS : une autorité de certification pour le lab
+
+Le service `certs-init` crée au premier démarrage une **CA du lab** et les certificats d'OpenSearch, dans le volume Docker `certs`. Il les renouvelle seul lorsqu'il reste moins de 30 jours de validité. **Aucune clé privée n'est dans git**, et chaque service ne monte que ce dont il a besoin :
+
+| Sous-dossier du volume | Contenu | Monté par |
+|---|---|---|
+| `public/` | Certificat de la CA | Vector, moteur, SOAR, Dashboards (pour **vérifier** OpenSearch) |
+| `opensearch/` | Certificat et clé du nœud | OpenSearch |
+| `admin/` | Certificat du super-administrateur | `siem-init` seulement |
+| `private/` | Clé de la CA | `certs-init` seulement |
+
+Les certificats de démo d'OpenSearch (`DISABLE_INSTALL_DEMO_CONFIG=true`) et toutes les options « ne pas vérifier le certificat » ont disparu. Pour interroger l'API depuis Windows en vérifiant le certificat :
+
+```powershell
+docker compose cp opensearch:/usr/share/opensearch/config/certs/ca.crt ./lab-ca.crt
+```
+
+```powershell
+curl.exe --cacert lab-ca.crt -u admin https://localhost:9200/_cluster/health
+```
+
+(`lab-ca.crt` est ignoré par git.)
+
+### Comptes OpenSearch
+
+| Compte | Utilisé par | Droits |
+|---|---|---|
+| `admin` | Toi (Dashboards, scripts de vérification) | Tous |
+| `siem-vector` | Vector | Écrire dans `siem-events-*` |
+| `siem-engine` | Moteur | Écrire dans `siem-alerts-*` et `siem-health-*` |
+| `siem-soar` | SOAR | Lire et écrire `siem-soar-actions` |
+| `kibanaserver` | Serveur Dashboards | Rôle `kibana_server`. Le nom est imposé par OpenSearch, mais le mot de passe de démo (public) est remplacé par `OPENSEARCH_DASHBOARDS_PASSWORD` |
+| (certificat `siem-admin`) | `siem-init` | Super-administrateur : seul à pouvoir modifier les comptes réservés |
+
+`siem-init` crée ces comptes à chaque démarrage (c'est idempotent) et **supprime les autres comptes de la configuration de démo** (`readall`, `logstash`, `kibanaro`…), dont les mots de passe sont publics. Si Vector était compromis, il ne pourrait donc ni forger d'alertes, ni lire les comptes, ni supprimer d'index.
+
+### Conteneurs durcis
+
+| Services | Mesures |
+|---|---|
+| `siem-engine`, `siem-notify`, `siem-soar` | Utilisateur **non root** (UID 10001, fichiers système en lecture seule pour lui), **aucune capacité Linux** (`cap_drop: ALL`), pas d'élévation de privilèges (`no-new-privileges`) |
+| `prometheus`, `mailpit` | Aucune capacité, pas d'élévation |
+| `opensearch`, `opensearch-dashboards`, `nats`, `vector` | Pas d'élévation |
+| Tous | Ports liés à `127.0.0.1`, mémoire plafonnée, journaux Docker limités à 30 Mo |
+
+**Vérification de bout en bout** : `./scripts/check_phase7.ps1`. Le script lance les tests, vérifie la chaîne de certificats, refuse les identifiants de démo, teste les droits de chaque compte et l'écriture dans les conteneurs. Il cherche aussi chaque secret de `.env` dans les fichiers versionnés, puis relance deux attaques.
+
+### Limites connues
+
+- **NATS** n'est pas chiffré. Il n'écoute que sur le réseau Docker interne et sur `127.0.0.1`, et chaque compte n'a que les sujets qu'il lui faut. Pour aller plus loin, la même CA permettrait d'activer TLS.
+- **L'état des corrélations et des regroupements de notifications est en mémoire.** Un redémarrage du moteur oublie les fenêtres en cours. On pourrait le conserver dans NATS JetStream KV.
+- **Le compte `admin` reste partagé** entre l'humain et les scripts. Dans un vrai SOC, chaque analyste aurait son compte, idéalement via un annuaire (LDAP, SAML).
+- **Le lab tourne sur une seule machine** : pas de réplique OpenSearch, pas de haute disponibilité.
+
 ## Dépannage
 
 | Symptôme | Cause probable | Solution |
@@ -570,7 +663,10 @@ Une **nouvelle sorte d'action** demande deux modifications : l'agent (`engine/cr
 | `siem-engine` redémarre en boucle | Règle invalide, sans `id` ou en double, ou secret manquant | `docker compose logs siem-engine` : l'erreur nomme le fichier en cause |
 | Une règle ne se déclenche jamais | Logsource non calculé, ou champ non mappé vers ECS | Ajouter un `tests/detection/<règle>/match_*.json` qui reproduit l'événement réel, puis `cargo test -p siem-sigma` ; vérifier `logsources.yml` et `ecs.yml` |
 | `cargo` : `can't find crate for std` ou `cargo.exe … not applicable` | Toolchain Rust incomplète (installation interrompue) | `rustup toolchain uninstall stable`, puis `rustup toolchain install stable` |
-| Des événements n'arrivent pas | Rupture quelque part dans la chaîne | `docker compose logs vector` ; `docker compose exec victim-linux tail /var/log/syslog` ; http://localhost:8222/jsz |
+| Après une mise à jour : `définir OPENSEARCH_VECTOR_PASSWORD dans .env` (ou une autre clé) | `.env` ne contient pas les clés ajoutées par la nouvelle version | `./scripts/init_env.ps1` (ajoute les clés manquantes sans toucher aux autres), puis `docker compose up -d` |
+| Vector, le moteur ou le SOAR : `401 Unauthorized` vers OpenSearch | Compte de service absent : `siem-init` n'a pas tourné, ou un mot de passe a changé dans `.env` | `docker compose run --rm siem-init`, puis `docker compose up -d` |
+| `certificate verify failed`, `unknown ca` ou `self signed certificate` | Le volume `certs` a été recréé (nouvelle CA) mais un service garde l'ancienne | `docker compose up -d --force-recreate` ; en dernier recours, supprimer le volume `siem-lab_certs` puis `docker compose up -d` (une nouvelle CA est émise) |
+| Un service démarre puis échoue : `lecture de /run/secrets/... : No such file or directory`, après l'ajout de `read_only: true` | Compose **copie** les secrets « environment: » dans le conteneur, ce qu'un système de fichiers en lecture seule interdit | Ne pas mettre `read_only` sur ces services (voir « Conteneurs durcis »), ou passer à des secrets `file:` || Des événements n'arrivent pas | Rupture quelque part dans la chaîne | `docker compose logs vector` ; `docker compose exec victim-linux tail /var/log/syslog` ; http://localhost:8222/jsz |
 | Une alerte ne produit aucune action SOAR | Aucun playbook ne correspond (règle, niveau, conditions), ou l'alerte date d'avant le premier démarrage de `siem-soar` (seules les nouvelles alertes sont traitées) | `docker compose logs siem-soar` : la liste des playbooks chargés et les actions proposées |
 | Les actions restent en `simulated` | `SOAR_MAX_MODE=dry-run` : c'est le réglage par défaut voulu | Passer temporairement en `approval` (voir « Réponse automatisée ») |
 | Action en `failed` : `agent : HTTP 403 : adresse source non autorisée` | `siem-soar` a été recréé et a changé d'adresse IP | L'agent la re-résout automatiquement ; refaire l'action. Si cela persiste : `docker compose restart victim-linux` |

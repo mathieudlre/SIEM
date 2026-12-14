@@ -109,10 +109,10 @@ sinks:
       index: "siem-events-{{ event.module }}-%Y.%m.%d"
     auth:
       strategy: basic
-      user: admin
-      password: "SECRET[docker.opensearch_admin_password]"
+      user: siem-vector           # compte dédié : écrit siem-events-* seulement
+      password: "SECRET[docker.opensearch_vector_password]"
     tls:
-      verify_certificate: false   # certificat de démo auto-signé (durci en phase 7)
+      ca_file: /etc/siem/ca/ca.crt  # CA du lab : certificat d'OpenSearch vérifié
     healthcheck:
       enabled: true
     buffer:
