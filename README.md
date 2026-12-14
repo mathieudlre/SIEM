@@ -13,7 +13,7 @@ Un SIEM de homelab pour apprendre. La collecte, le stockage et la visualisation 
 | 2 | Moteur Rust : NATS → Sigma (3 règles) → alertes OpenSearch + NATS, métriques Prometheus | ✅ |
 | 3 | Sources Windows (rejeu OTRF), CloudTrail, M365, nginx, firewall nftables, Suricata + 7 règles | ✅ |
 | 4 | Corrélation avec état (seuils, valeurs distinctes, séquences), ATT&CK v20, threat intel, score de risque | ✅ |
-| 5 | Alerting Discord + dashboards | ⏳ |
+| 5 | Notifications (regroupement, Discord, email), 4 dashboards versionnés, santé de la pipeline | ✅ |
 | 6 | SOAR : playbooks, modes, rollback | ⏳ |
 | 7 | Tests et durcissement | ⏳ |
 
@@ -66,6 +66,8 @@ L'hôte a 31 Go ; la VM WSL2 de Docker Desktop en voit 16 Go.
 | siem-init | 64 Mo | 1 | S'arrête après l'initialisation |
 | siem-engine (Rust) | 256 Mo | 2 | Image d'environ 100 Mo (build multi-étapes) |
 | prometheus | 256 Mo | 2 | Rétention 7 jours |
+| siem-notify (Rust) | 64 Mo | 5 | Notifications |
+| mailpit | 64 Mo | 5 | Serveur SMTP du lab |
 | suricata | 768 Mo | 3 | ~435 Mo mesurés : règles ET Open en mémoire, 2 threads |
 | victim-web (nginx), lab-firewall | 64 Mo chacun | 3 | Moins de 5 Mo mesurés |
 | lab-agent (SOAR) | ~64 Mo | 6 | |
@@ -99,6 +101,8 @@ Au bout d'environ une minute, les trois services doivent être à l'état `healt
 | API OpenSearch | https://localhost:9200 (certificat auto-signé) | idem |
 | Monitoring NATS | http://localhost:8222 | — |
 | Prometheus | http://localhost:9090 | — |
+| Emails d'alerte (Mailpit) | http://localhost:8025 | — |
+| Métriques des notifications | http://localhost:9101/metrics | — |
 | Métriques du moteur | http://localhost:9100/metrics | — |
 
 Vérification rapide de l'état du cluster :
@@ -379,6 +383,66 @@ Puis, depuis la racine du dépôt :
 docker compose restart siem-engine
 ```
 
+## Notifications et dashboards
+
+### Notifications (`siem-notify`)
+
+Ce service est séparé du moteur : une panne de Discord ou un serveur SMTP lent ne ralentit jamais la détection. Il consomme les alertes sur NATS avec son propre compte, qui ne peut que lire.
+
+Trois leviers contre la **fatigue d'alerte** :
+
+| Levier | Réglage (`.env`) | Effet |
+|---|---|---|
+| **Routage par niveau** | `NOTIFY_MIN_LEVEL=medium`, `EMAIL_MIN_LEVEL=high` | Les alertes `low` et `informational` restent dans OpenSearch, sans notification |
+| **Déduplication** | (automatique) | Une alerte redistribuée par NATS (même identifiant) n'est notifiée qu'une fois |
+| **Regroupement** | `NOTIFY_GROUP_WAIT_SECS=15`, `NOTIFY_GROUP_INTERVAL_SECS=600` | Les alertes d'une même règle et d'une même entité (IP, utilisateur, hôte) forment un groupe. La première notification part après 15 s, puis **au plus une mise à jour toutes les 10 min** (« +N occurrences ») |
+
+Les canaux :
+
+- **Journal** : toujours actif. `docker compose logs siem-notify` montre chaque notification.
+- **Discord** : renseigner `DISCORD_WEBHOOK_URL` dans `.env`. Le webhook se crée dans *Paramètres du salon > Intégrations > Webhooks*. Il faut ensuite appliquer la modification :
+
+  ```powershell
+  docker compose up -d siem-notify
+  ```
+
+  Le message affiche un titre coloré selon le niveau, puis l'entité, le score de risque et son explication, ATT&CK, la threat intel, la période et un lien vers le dashboard. Les valeurs venant de l'attaquant (nom d'utilisateur, ligne de commande…) sont **échappées**, et les mentions (`@everyone`) sont **désactivées**.
+- **Email** : par défaut, il part vers le serveur SMTP du lab, **Mailpit** (http://localhost:8025). Aucun email ne sort du lab. Pour un vrai serveur, régler `SMTP_URL` (par exemple `smtp://utilisateur:motdepasse@hote:587?tls=required`) et `ALERT_EMAIL_TO`.
+
+**Limite connue** : le regroupement est tenu en mémoire. Un redémarrage de `siem-notify` peut donc renvoyer une notification pour un groupe déjà signalé.
+
+### Dashboards (OpenSearch Dashboards, http://localhost:5601)
+
+| Dashboard | Contenu |
+|---|---|
+| **SIEM — Vue d'ensemble** | Compteurs d'alertes et d'événements, risque max, alertes dans le temps par niveau, événements par source, règles les plus déclenchées, dernières alertes |
+| **SIEM — Carte ATT&CK** | Carte de chaleur tactique × technique (Vega), tableau des techniques, répartition par tactique |
+| **SIEM — Entités à risque** | IP, utilisateurs et hôtes classés par **risque cumulé** (somme de `event.risk_score`) |
+| **SIEM — Santé de la pipeline** | **Dernier événement reçu par source** (une source qui s'est tue saute aux yeux), débit du moteur, retard de consommation NATS, groupes de corrélation |
+
+Les dashboards sont gérés **« as code »** :
+- le générateur `dashboards/build_dashboards.ps1` produit le fichier `dashboards/saved-objects/siem-dashboards.ndjson` ;
+- ces deux fichiers sont versionnés ;
+- le service `dashboards-init` importe le fichier au démarrage (l'import écrase la version précédente).
+
+Pour **modifier un dashboard** :
+1. éditer le générateur (pas le NDJSON, illisible à la main) ;
+2. régénérer le NDJSON :
+
+   ```powershell
+   ./dashboards/build_dashboards.ps1
+   ```
+
+3. importer la nouvelle version :
+
+   ```powershell
+   docker compose run --rm dashboards-init
+   ```
+
+Une modification faite à la souris dans l'interface est **écrasée** au prochain import. Pour la conserver, il faut l'exporter (*Gestion de la stack > Objets enregistrés*), puis la reporter dans le générateur.
+
+**Vérification de bout en bout** : `./scripts/check_phase5.ps1`. Le script contrôle le regroupement, le routage par niveau, les emails, l'import des dashboards, et vérifie que **chaque champ utilisé par une visualisation existe et peut être agrégé**.
+
 ## Ajouter un playbook
 
 Cette procédure sera rédigée à la phase 6.
@@ -402,6 +466,10 @@ Cette procédure sera rédigée à la phase 6.
 | `auditctl : Operation not permitted` dans un conteneur | Restriction du noyau (namespace PID initial) sous Docker Desktop | Normal : auditd est rejoué (voir « Le lab »). Utiliser une vraie VM pour un auditd réel |
 | Un champ est de type `keyword` au lieu de `ip` ou `date` | L'index existait avant la mise à jour du template | Le template ne s'applique qu'aux nouveaux index : attendre l'index du lendemain, ou supprimer l'index du jour (données de lab) |
 | Les logs de la victime n'arrivent plus ; `/var/log/syslog` de la victime contient `cannot resolve hostname 'vector'` | Le DNS interne de Docker (127.0.0.11) repose sur des règles netfilter dans l'espace réseau du conteneur. Un `flush ruleset` les efface | Le firewall du lab ne touche que **sa** table (`lab_fw`). Si les règles de Docker ont été effacées : `docker compose up -d --force-recreate victim-linux victim-web lab-firewall suricata` |
+| Une alerte n'est pas notifiée | Son niveau est sous `NOTIFY_MIN_LEVEL`, ou son groupe a déjà été notifié il y a moins de `NOTIFY_GROUP_INTERVAL_SECS` | C'est voulu (anti-fatigue). L'alerte est dans OpenSearch ; le compteur `siem_notify_alerts_total` montre `below_threshold` et `grouped` |
+| Discord : `HTTP 404` ou `401` dans `docker compose logs siem-notify` | Webhook supprimé ou mal copié | Recréer le webhook, mettre à jour `DISCORD_WEBHOOK_URL`, puis `docker compose up -d siem-notify` |
+| Un dashboard affiche « aucun résultat » ou une erreur de champ | Index créé avant une mise à jour du template, ou champ renommé | `./scripts/check_phase5.ps1` signale le champ fautif (vérification `_field_caps`) |
+| Accents cassés en lisant une API depuis Windows PowerShell 5.1 | Réponse JSON sans `charset` : PowerShell suppose ISO-8859-1 | Décoder explicitement en UTF-8 (voir `Get-Mailpit` dans `check_phase5.ps1`). Les emails eux-mêmes sont bien encodés |
 | Un tag ATT&CK de règle est signalé « révoquée » ou « renommée » dans les logs du moteur | La règle a été écrite pour une version antérieure d'ATT&CK | Le moteur traduit le tag automatiquement. Pour une règle du dépôt, mettre le tag à jour (`cargo test -p siem-attack` liste ceux à corriger) |
 | Une corrélation ne se déclenche jamais | Un champ `group-by` est absent des événements, ou les règles d'entrée sont mal nommées | Écrire un scénario dans `tests/correlation/`, puis `cargo test -p siem-correlate` |
 | Les fournisseurs de threat intel ne sont pas interrogés | La clé est vide, le quota est atteint, ou l'IP est privée ou de documentation (jamais envoyée) | Lire les logs `enrichissements chargés` au démarrage et les métriques `siem_intel_*` |

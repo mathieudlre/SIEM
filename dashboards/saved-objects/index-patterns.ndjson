@@ -1,2 +1,0 @@
-{"attributes":{"timeFieldName":"@timestamp","title":"siem-events-*"},"id":"siem-events","migrationVersion":{"index-pattern":"7.6.0"},"references":[],"type":"index-pattern","updated_at":"2026-12-14T10:19:57.194Z","version":"WzAsMV0="}
-{"exportedCount":1,"missingRefCount":0,"missingReferences":[]}

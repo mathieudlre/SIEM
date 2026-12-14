@@ -69,6 +69,10 @@ impl Pipeline {
         })
     }
 
+    pub fn correlation_groups(&self) -> usize {
+        self.correlator.state_size()
+    }
+
     pub fn correlation_count(&self) -> usize {
         self.correlator.definitions().len()
     }

@@ -63,6 +63,28 @@ impl OpenSearch {
     }
 }
 
+impl OpenSearch {
+    /// Indexe un document isolé (identifiant attribué par OpenSearch).
+    pub async fn index_document(&self, index: &str, doc: &Value) -> Result<()> {
+        let resp = self
+            .http
+            .post(format!("{}/{index}/_doc", self.url))
+            .basic_auth(&self.user, Some(&self.password))
+            .json(doc)
+            .send()
+            .await
+            .context("indexation d'un document")?;
+        if !resp.status().is_success() {
+            bail!(
+                "HTTP {} : {}",
+                resp.status(),
+                resp.text().await.unwrap_or_default()
+            );
+        }
+        Ok(())
+    }
+}
+
 fn bulk_body(alerts: &[Alert]) -> Result<String> {
     let mut body = String::new();
     for a in alerts {

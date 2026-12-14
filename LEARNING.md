@@ -173,6 +173,28 @@ SOAR (*Security Orchestration, Automation and Response*) consiste à automatiser
 2. **Un journal d'audit** de chaque action.
 3. **Le rollback** : chaque action connaît son action inverse (débloquer l'IP, réactiver le compte).
 
+## 6 bis. Alerting et fatigue d'alerte
+
+**La fatigue d'alerte** est l'ennemi numéro un d'un SOC. Quand un canal reçoit 200 messages par jour, les analystes cessent de les lire, et la vraie attaque passe inaperçue. Notifier, c'est donc d'abord **choisir de ne pas notifier**. Trois leviers sont en place :
+
+1. **Le routage par niveau.** Une alerte `low` (un échec SSH isolé) reste consultable, mais elle ne réveille personne.
+2. **La déduplication.** La garantie « au moins une fois » de NATS peut livrer deux fois la même alerte ; son identifiant permet de l'ignorer la seconde fois.
+3. **Le regroupement**, sur le modèle d'Alertmanager (Prometheus). Un bruteforce de 50 tentatives doit produire **un** message « 50 occurrences », pas 50 messages. On attend un peu avant le premier envoi pour regrouper la rafale, puis on espace les mises à jour.
+
+**Un message d'alerte se lit en 5 secondes.** Il doit dire quoi, qui, à quel point c'est grave, et pourquoi (`siem.risk_factors`). Le reste se trouve dans le dashboard, qu'un lien permet d'ouvrir.
+
+**Le contenu d'une alerte vient de l'attaquant.** Un nom d'utilisateur comme `@everyone **URGENT**` ne doit ni pinger tout un serveur Discord, ni se mettre en forme. Il faut donc tout échapper et désactiver les mentions côté API.
+
+**Des dashboards « as code ».** Une configuration cliquée dans une interface est fragile : elle n'a pas d'historique, elle ne se relit pas, et un redéploiement l'efface. Un générateur versionné rend les dashboards reproductibles et vérifiables : le test `_field_caps` détecte une visualisation cassée avant de l'ouvrir. La carte ATT&CK a d'ailleurs révélé un vrai problème de données : les alertes antérieures à l'enrichissement ATT&CK n'ont que les noms courts des tactiques, ce qui créait des doublons.
+
+**Surveiller l'absence, pas seulement les erreurs.** Le panneau « Dernier événement reçu, par source » répond directement à l'incident de la phase 4. Une source qui se tait ne produit aucune erreur : seule une horloge qui ne bouge plus la trahit.
+
+**Le piège de `tokio::select!`.** Quand une branche se termine, les autres sont **annulées**. Écrire le document de santé dans une branche concurrente du traitement d'un lot aurait pu interrompre ce lot à mi-chemin. NATS l'aurait redistribué, et la corrélation aurait compté ses événements deux fois. Avec `select!`, on ne met donc en concurrence que des opérations qu'on peut annuler sans risque.
+
+- Alertmanager, regroupement : https://prometheus.io/docs/alerting/latest/alertmanager/#grouping
+- Webhooks Discord : https://discord.com/developers/docs/resources/webhook
+- Annulation dans `tokio::select!` : https://tokio.rs/tokio/tutorial/select#cancellation
+
 ## 7. Les briques utilisées
 
 | Brique | Rôle | Documentation |
@@ -181,4 +203,6 @@ SOAR (*Security Orchestration, Automation and Response*) consiste à automatiser
 | NATS JetStream | Bus de messages persistant | https://docs.nats.io/nats-concepts/jetstream |
 | OpenSearch | Stockage et recherche | https://docs.opensearch.org/latest/ |
 | OpenSearch ISM | Rétention et cycle de vie des index | https://docs.opensearch.org/latest/im-plugin/ism/index/ |
+| Mailpit | Serveur SMTP de test, interface web | https://mailpit.axllent.org/ |
+| Vega / Vega-Lite | Visualisations déclaratives (carte ATT&CK) | https://vega.github.io/vega-lite/ |
 | Rust et Tokio | Moteur de détection asynchrone | https://tokio.rs/tokio/tutorial |

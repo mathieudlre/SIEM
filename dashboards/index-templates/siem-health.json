@@ -1,0 +1,31 @@
+{
+  "index_patterns": ["siem-health-*"],
+  "priority": 100,
+  "template": {
+    "settings": { "number_of_shards": 1, "number_of_replicas": 0, "refresh_interval": "10s" },
+    "mappings": {
+      "properties": {
+        "@timestamp": { "type": "date" },
+        "event":   { "properties": { "kind": { "type": "keyword" }, "module": { "type": "keyword" }, "dataset": { "type": "keyword" } } },
+        "service": { "properties": { "name": { "type": "keyword" }, "version": { "type": "keyword" } } },
+        "siem": {
+          "properties": {
+            "health": {
+              "properties": {
+                "interval_s":           { "type": "float" },
+                "events":               { "type": "long" },
+                "alerts":               { "type": "long" },
+                "events_per_s":         { "type": "float" },
+                "consumer_pending":     { "type": "long" },
+                "consumer_ack_pending": { "type": "long" },
+                "correlation_groups":   { "type": "long" },
+                "rules":                { "type": "long" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "_meta": { "description": "Santé de la pipeline : un document toutes les 30 s par le moteur", "managed_by": "siem-init" }
+}

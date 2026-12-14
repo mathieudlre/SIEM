@@ -12,6 +12,7 @@
 //! Sous-commande : `siem-engine healthcheck` (sonde Docker).
 
 mod config;
+mod health;
 mod opensearch;
 mod pipeline;
 mod telemetry;
@@ -23,7 +24,7 @@ use futures::StreamExt;
 use metrics::{counter, gauge, histogram};
 use serde_json::Value;
 use siem_core::{Alert, EcsEvent};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use telemetry::{ALERTS, EVENT_LAG, EVENTS_INVALID, EVENTS_RECEIVED, OUTPUT_ERRORS, RULES_LOADED};
 use tracing::{error, info, warn};
 
@@ -33,6 +34,8 @@ use pipeline::Pipeline;
 
 /// Délai avant de reproposer un lot dont les alertes n'ont pas pu être écrites.
 const RETRY_DELAY: Duration = Duration::from_secs(10);
+/// Période d'écriture des documents de santé (siem-health-*).
+const HEALTH_INTERVAL: Duration = Duration::from_secs(30);
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -99,6 +102,12 @@ async fn main() -> Result<()> {
 
     let shutdown = shutdown_signal();
     tokio::pin!(shutdown);
+    // Santé de la pipeline : un document siem-health toutes les 30 s, écrit ENTRE
+    // deux lots. Surtout pas dans le select! : une branche qui gagne ANNULE les
+    // autres, et un lot interrompu serait redistribué puis compté deux fois par
+    // la corrélation.
+    let mut window = health::Window::default();
+    let mut last_health = Instant::now();
     loop {
         tokio::select! {
             () = &mut shutdown => {
@@ -107,9 +116,21 @@ async fn main() -> Result<()> {
                 break;
             }
             result = process_batch(&consumer, &js, &mut pipeline, &opensearch, &cfg) => {
-                if let Err(e) = result {
-                    error!("erreur de consommation : {e:#}");
-                    tokio::time::sleep(Duration::from_secs(5)).await;
+                match result {
+                    Ok((events, alerts)) => {
+                        window.add(events, alerts);
+                        if last_health.elapsed() >= HEALTH_INTERVAL {
+                            last_health = Instant::now();
+                            let doc = window.report(&consumer, &pipeline).await;
+                            if let Err(e) = opensearch.index_document(&health::index_name(), &doc).await {
+                                warn!("écriture du document de santé impossible : {e:#}");
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        error!("erreur de consommation : {e:#}");
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                    }
                 }
             }
         }
@@ -123,7 +144,7 @@ async fn process_batch(
     pipeline: &mut Pipeline,
     opensearch: &OpenSearch,
     cfg: &Config,
-) -> Result<()> {
+) -> Result<(u64, u64)> {
     let mut batch = consumer
         .fetch()
         .max_messages(cfg.batch_size)
@@ -173,7 +194,7 @@ async fn process_batch(
     }
     pipeline.housekeeping();
     if processed.is_empty() {
-        return Ok(());
+        return Ok((0, 0));
     }
     // ATT&CK, threat intel externe, score de risque
     pipeline.enrich(&mut alerts).await;
@@ -199,9 +220,10 @@ async fn process_batch(
             for m in &processed {
                 let _ = m.ack_with(AckKind::Nak(Some(RETRY_DELAY))).await;
             }
+            return Ok((0, 0));
         }
     }
-    Ok(())
+    Ok((processed.len() as u64, alerts.len() as u64))
 }
 
 /// OpenSearch (stockage, recherche) puis NATS (alerting temps réel, phase 5).

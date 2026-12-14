@@ -1,13 +1,15 @@
 # =============================================================================
 # SIEM hybride de lab
 #
-# Budget mémoire (phase 3) : ~6,2 Go
+# Budget mémoire (phase 5) : ~6,3 Go
 #   opensearch            3072 Mo (heap 1536 Mo)
 #   opensearch-dashboards 1024 Mo
 #   suricata               768 Mo (règles ET Open chargées en mémoire)
 #   nats                   256 Mo
 #   vector                 256 Mo
 #   siem-engine            256 Mo (moteur Rust)
+#   siem-notify             64 Mo (notifications Rust)
+#   mailpit                 64 Mo (SMTP du lab)
 #   prometheus             256 Mo
 #   victim-linux            96 Mo
 #   victim-web (nginx)      64 Mo
@@ -104,6 +106,7 @@ services:
     environment:
       - NATS_VECTOR_PASSWORD=${NATS_VECTOR_PASSWORD:?définir NATS_VECTOR_PASSWORD dans .env}
       - NATS_ENGINE_PASSWORD=${NATS_ENGINE_PASSWORD:?définir NATS_ENGINE_PASSWORD dans .env}
+      - NATS_NOTIFIER_PASSWORD=${NATS_NOTIFIER_PASSWORD:?définir NATS_NOTIFIER_PASSWORD dans .env}
     mem_limit: 256m
     volumes:
       - ./config/nats/nats-server.conf:/etc/nats/nats-server.conf:ro
@@ -229,6 +232,82 @@ services:
       retries: 5
       start_period: 10s
     restart: unless-stopped
+    logging: *default-logging
+
+  # ---------------------------------------------------------------------------
+  # Notifications (Rust) : regroupement, Discord, email
+  # ---------------------------------------------------------------------------
+  siem-notify:
+    build:
+      context: ./engine
+      args:
+        BIN: siem-notify
+    image: siem-lab/notify:dev
+    container_name: siem-notify
+    environment:
+      - NATS_URL=nats://nats:4222
+      - NATS_USER=notifier
+      - NATS_PASSWORD_FILE=/run/secrets/nats_notifier_password
+      - DISCORD_WEBHOOK_URL_FILE=/run/secrets/discord_webhook_url   # vide = journal seulement
+      - SMTP_URL=${SMTP_URL:-smtp://mailpit:1025}
+      - ALERT_EMAIL_FROM=${ALERT_EMAIL_FROM:-siem-lab@lab.example}
+      - ALERT_EMAIL_TO=${ALERT_EMAIL_TO:-soc@lab.example}
+      - NOTIFY_MIN_LEVEL=${NOTIFY_MIN_LEVEL:-medium}
+      - EMAIL_MIN_LEVEL=${EMAIL_MIN_LEVEL:-high}
+      - NOTIFY_GROUP_WAIT_SECS=${NOTIFY_GROUP_WAIT_SECS:-15}
+      - NOTIFY_GROUP_INTERVAL_SECS=${NOTIFY_GROUP_INTERVAL_SECS:-600}
+      - DASHBOARDS_URL=http://localhost:5601
+      - METRICS_ADDR=0.0.0.0:9101
+    secrets:
+      - nats_notifier_password
+      - discord_webhook_url
+    mem_limit: 64m
+    ports:
+      - "127.0.0.1:9101:9101"   # métriques Prometheus du notificateur
+    networks: [siem]
+    depends_on:
+      siem-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/app", "healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    logging: *default-logging
+
+  # Serveur SMTP du lab : reçoit les emails d'alerte, AUCUN n'est relayé vers
+  # l'extérieur. Interface web : http://localhost:8025
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    container_name: siem-mailpit
+    environment:
+      - MP_MAX_MESSAGES=500
+    mem_limit: 64m
+    ports:
+      - "127.0.0.1:8025:8025"
+    networks: [siem]
+    restart: unless-stopped
+    logging: *default-logging
+
+  # Import des dashboards versionnés (dashboards/saved-objects/*.ndjson)
+  dashboards-init:
+    image: siem-lab/init:dev
+    container_name: siem-dashboards-init
+    entrypoint: ["/dashboards.sh"]
+    environment:
+      - OPENSEARCH_ADMIN_PASSWORD=${OPENSEARCH_ADMIN_PASSWORD}
+    volumes:
+      - ./dashboards/saved-objects:/saved-objects:ro
+    mem_limit: 64m
+    networks: [siem]
+    depends_on:
+      opensearch-dashboards:
+        condition: service_healthy
+      siem-init:
+        condition: service_completed_successfully
+    restart: "no"
     logging: *default-logging
 
   prometheus:
@@ -366,3 +445,8 @@ secrets:
     environment: OTX_API_KEY
   misp_api_key:
     environment: MISP_API_KEY
+  nats_notifier_password:
+    environment: NATS_NOTIFIER_PASSWORD
+  # Facultatif : vide = notifications dans le journal seulement
+  discord_webhook_url:
+    environment: DISCORD_WEBHOOK_URL
