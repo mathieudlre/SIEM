@@ -1,0 +1,262 @@
+﻿# Phase 6 : réponse automatisée (SOAR) de bout en bout, UNIQUEMENT dans le lab.
+#  1. dry-run (réglage par défaut) : une alerte produit une action SIMULÉE, rien ne change ;
+#  2. passage TEMPORAIRE en approval, par une variable d'environnement de cette session
+#     (.env reste en dry-run ; le mode auto n'est jamais utilisé) ;
+#  3. bruteforce SSH réel (hydra) : blocage de l'IP de l'attaquant et désactivation
+#     d'alice proposés ; approbation -> effet vérifié ; retour arrière -> effet annulé ;
+#  4. curl | sh sur la victime (rejeu auditd) : isolement réseau ; l'attaquant est
+#     coupé, les logs arrivent toujours ; levée de la quarantaine ;
+#  5. sécurité : API sans jeton ou sans en-tête anti-CSRF, agent piloté depuis l'attaquant ;
+#  6. retour en dry-run : une action encore en attente ne peut plus être exécutée.
+# Toutes les actions sont défaites à la fin (nettoyage de secours si une étape échoue).
+# Usage : ./scripts/check_phase6.ps1   (stack démarrée ; 15 min entre deux exécutions :
+#         c'est le délai de silence des corrélations de bruteforce après un déclenchement)
+$ErrorActionPreference = 'Continue'   # voir check_phase1.ps1 (stderr natif sous PS 5.1)
+Set-Location (Join-Path $PSScriptRoot '..')
+
+function Get-EnvValue($name) { ((Get-Content .env | Where-Object { $_ -match "^$name=" }) -replace "^$name=", '').Trim() }
+$osPw  = Get-EnvValue 'OPENSEARCH_ADMIN_PASSWORD'
+$labPw = Get-EnvValue 'LAB_VICTIM_PASSWORD'
+$basic = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("phase6-check:$(Get-EnvValue 'SOAR_API_TOKEN')"))
+
+# --- Outils ----------------------------------------------------------------------
+# Réponses JSON sans charset : décodées explicitement en UTF-8 (voir check_phase5.ps1)
+function Invoke-Soar($path, $method = 'GET', [switch]$NoAuth, [switch]$NoCsrf) {
+    $h = @{}
+    if (-not $NoAuth) { $h.Authorization = $basic }
+    if ($method -eq 'POST' -and -not $NoCsrf) { $h['X-SIEM-Request'] = 'check_phase6' }
+    $r = Invoke-WebRequest -UseBasicParsing -Method $method "http://localhost:9102$path" -Headers $h
+    [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray()) | ConvertFrom-Json
+}
+# Code HTTP et message d'une requête censée échouer
+function Get-SoarError([scriptblock]$call) {
+    try { & $call | Out-Null; return @{ code = 200; body = '' } }
+    catch { return @{ code = [int]$_.Exception.Response.StatusCode; body = "$($_.ErrorDetails.Message)" } }
+}
+function Get-Actions { $list = Invoke-Soar '/api/actions'; foreach ($a in $list) { $a } }
+# Attend (60 s max) les actions créées depuis $since qui satisfont $filter
+function Wait-Actions($since, [scriptblock]$filter, $count = 1) {
+    $deadline = (Get-Date).AddSeconds(60)
+    do {
+        $found = @(Get-Actions | Where-Object { [DateTimeOffset]::Parse($_.'@timestamp') -ge $since } | Where-Object $filter)
+        if ($found.Count -ge $count) { return $found }
+        Start-Sleep -Seconds 3
+    } while ((Get-Date) -lt $deadline)
+    $found
+}
+function Invoke-Victim($cmd) { docker compose exec -T victim-linux sh -c $cmd 2>&1 }
+# État d'un port de la victime vu par l'attaquant : open, closed ou filtered
+function Get-PortState($port) {
+    $out = docker compose exec -T attacker nmap -Pn -n -p $port --max-retries 1 --host-timeout 20s victim-linux 2>$null
+    $m = [regex]::Match(($out -join "`n"), "$port/tcp\s+(\w+)")
+    if ($m.Success) { $m.Groups[1].Value } else { 'filtered' }
+}
+function Test-Blocked($ip) { (Invoke-Victim 'nft list set inet lab_fw blocklist4') -match [regex]::Escape($ip) }
+function Test-Quarantine { (Invoke-Victim 'nft list tables') -match 'lab_quarantine' }
+function Get-AliceStatus { ((Invoke-Victim 'passwd -S alice') -split '\s+')[1] }   # P : actif, L : verrouillé
+function Get-MaxMode { $l = docker logs siem-soar 2>&1 | Select-String '"max_mode":"([a-z-]+)"' | Select-Object -Last 1; if ($l) { $l.Matches[0].Groups[1].Value } }
+# Recrée siem-soar avec un plafond donné ; $null : valeur de .env (dry-run)
+function Set-SoarMode($mode) {
+    if ($mode) { $env:SOAR_MAX_MODE = $mode } else { Remove-Item env:SOAR_MAX_MODE -ErrorAction SilentlyContinue }
+    docker compose up -d siem-soar 2>&1 | Out-Null
+    $deadline = (Get-Date).AddSeconds(60)
+    do {
+        Start-Sleep -Seconds 2
+        try { $ok = (Invoke-WebRequest -UseBasicParsing http://localhost:9102/health -TimeoutSec 2).StatusCode -eq 200 } catch { $ok = $false }
+    } until ($ok -or (Get-Date) -gt $deadline)
+    Write-Host "> siem-soar redémarré : SOAR_MAX_MODE=$(Get-MaxMode)"
+}
+function Invoke-Decision($id, $verb) {
+    $out = & $siemctl soar $verb $id --by phase6-check 2>&1
+    Write-Host "  siemctl soar $verb : $out"
+}
+
+$fail = 0
+function Test-Step($name, [scriptblock]$check) {
+    try { $r = & $check; Write-Host "[OK]   $name : $r" -ForegroundColor Green }
+    catch { Write-Host "[FAIL] $name : $($_.Exception.Message)" -ForegroundColor Red; $script:fail++ }
+}
+
+# cargo : celui du PATH, sinon l'installation rustup par défaut
+$cargo = if (Get-Command cargo -ErrorAction SilentlyContinue) { 'cargo' } else { Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe' }
+Push-Location engine; & $cargo build -q --release -p siemctl 2>&1 | Out-Null; $siemctl = (Resolve-Path 'target\release\siemctl.exe').Path; Pop-Location
+$attackerIp = (docker inspect siem-attacker | ConvertFrom-Json)[0].NetworkSettings.Networks.'siem-lab'.IPAddress
+Write-Host "> attaquant du lab : $attackerIp"
+
+# Délai de silence des corrélations : une alerte de bruteforce récente empêcherait
+# la nouvelle de partir, et le SOAR n'aurait rien à proposer.
+$recent = '{"size":1,"sort":[{"@timestamp":"desc"}],"query":{"bool":{"filter":[{"range":{"@timestamp":{"gte":"now-15m"}}},{"terms":{"rule.id":["16a133d2-dbfa-4fbf-bed4-6822d1da1862","1339f97e-c78f-4dc3-a3c4-dc7795912826"]}},{"term":{"source.ip":"' + $attackerIp + '"}}]}}}' |
+    docker compose exec -T opensearch curl -sk -u "admin:$osPw" -H 'Content-Type: application/json' 'https://localhost:9200/siem-alerts-*/_search' --data-binary '@-' | ConvertFrom-Json
+if ($recent.hits.hits) {
+    $next = ([DateTimeOffset]::Parse($recent.hits.hits[0]._source.'@timestamp')).AddMinutes(15).ToLocalTime().ToString('HH:mm')
+    Write-Host "Un bruteforce depuis $attackerIp a déjà été détecté il y a moins de 15 min : relancer après $next." -ForegroundColor Yellow
+    exit 2
+}
+
+# --- 1. dry-run : rien n'est exécuté ----------------------------------------------
+Set-SoarMode $null
+$t1 = [DateTimeOffset]::UtcNow.AddSeconds(-5)
+Write-Host '> victime : curl | sh (rejeu auditd) avec le SOAR en dry-run'
+Invoke-Victim 'replay-auditd' | Out-Null
+$simulated = Wait-Actions $t1 { $_.playbook.id -eq 'isolate-host-c2' }
+Test-Step 'dry-run par défaut : action simulée, aucun effet' {
+    if ((Get-MaxMode) -ne 'dry-run') { throw "SOAR_MAX_MODE effectif : $(Get-MaxMode) (dry-run attendu, voir .env)" }
+    if (-not $simulated) { throw "aucune action proposée pour l'alerte curl | sh" }
+    if ($simulated[0].status -ne 'simulated' -or $simulated[0].mode -ne 'dry-run') { throw "statut $($simulated[0].status), mode $($simulated[0].mode)" }
+    if (Test-Quarantine) { throw 'la victime est en quarantaine alors que le SOAR est en dry-run' }
+    "« $($simulated[0].history[-1].detail) » ; victime non isolée"
+}
+
+$cleanup = $false
+try {
+    # --- 2. Mode approval, temporairement ----------------------------------------
+    Set-SoarMode 'approval'
+
+    # --- 3. Bruteforce : blocage d'IP et désactivation de compte ------------------
+    $t3 = [DateTimeOffset]::UtcNow.AddSeconds(-5)
+    Write-Host '> attaquant : bruteforce SSH avec hydra (8 mauvais mots de passe, puis le bon)'
+    (@('123456', 'password', 'qwerty', 'letmein', 'admin', 'welcome', 'monkey', 'dragon', $labPw) -join "`n") + "`n" |
+        docker compose exec -T attacker sh -c 'cat > /tmp/w.txt' 2>$null
+    docker compose exec -T attacker sh -c "hydra -l alice -P /tmp/w.txt -t 1 -f -I ssh://victim-linux 2>&1 | grep -E 'valid password|completed' | sed 's/password: .*/password: (masqué)/'" 2>$null
+    $blocks  = Wait-Actions $t3 { $_.playbook.id -eq 'block-bruteforce-source' -and $_.action.target -eq $attackerIp } 2
+    $disable = @(Wait-Actions $t3 { $_.playbook.id -eq 'disable-compromised-account' -and $_.action.target -eq 'alice' })
+    # Le blocage à approuver : celui de l'alerte « bruteforce puis succès » (même alerte
+    # que la désactivation) ; l'autre (bruteforce seul) reste en attente pour l'étape 6.
+    $block = $blocks | Where-Object { $disable -and $_.alert.id -eq $disable[0].alert.id } | Select-Object -First 1
+    $spare = $blocks | Where-Object { $_.id -ne $block.id } | Select-Object -First 1
+
+    Test-Step 'Actions proposées et en attente de validation, sans effet' {
+        if (-not $block -or -not $disable) { throw "blocage : $(@($blocks).Count) action(s), désactivation : $($disable.Count)" }
+        $bad = @($blocks + $disable | Where-Object { $_.status -ne 'pending_approval' })
+        if ($bad) { throw "statut inattendu : $($bad[0].status) ($($bad[0].history[-1].detail))" }
+        if (Test-Blocked $attackerIp) { throw 'IP déjà bloquée avant toute validation' }
+        if ((Get-AliceStatus) -ne 'P') { throw 'alice déjà verrouillée avant toute validation' }
+        "$(@($blocks).Count) blocage(s) de $attackerIp et 1 désactivation d'alice en attente ; expiration $([DateTimeOffset]::Parse($block.expires_at).ToLocalTime().ToString('HH:mm'))"
+    }
+    if ($block -and $disable) {
+        $cleanup = $true
+        Write-Host '> approbation du blocage et de la désactivation'
+        Invoke-Decision $block.id 'approve'
+        Invoke-Decision $disable[0].id 'approve'
+        Test-Step 'Blocage approuvé : IP dans le firewall, SSH coupé pour l''attaquant' {
+            $a = Invoke-Soar "/api/actions/$($block.id)"
+            if ($a.status -ne 'executed') { throw "statut $($a.status) : $($a.history[-1].detail)" }
+            if (-not (Test-Blocked $attackerIp)) { throw "$attackerIp absente du set blocklist4" }
+            $p = Get-PortState 22
+            if ($p -ne 'filtered') { throw "port 22 vu par l'attaquant : $p" }
+            "« $($a.result) » ; port 22 vu par l'attaquant : $p ; approuvé par $($a.history[-1].by)"
+        }
+        Test-Step 'Désactivation approuvée : compte alice verrouillé' {
+            $a = Invoke-Soar "/api/actions/$($disable[0].id)"
+            if ($a.status -ne 'executed') { throw "statut $($a.status) : $($a.history[-1].detail)" }
+            $s = Get-AliceStatus
+            if ($s -ne 'L') { throw "passwd -S alice : $s" }
+            "« $($a.result) » ; passwd -S alice : $s"
+        }
+        Write-Host '> retour arrière des deux actions'
+        Invoke-Decision $block.id 'rollback'
+        Invoke-Decision $disable[0].id 'rollback'
+        Test-Step 'Retour arrière : IP débloquée, compte réactivé' {
+            foreach ($id in $block.id, $disable[0].id) {
+                $a = Invoke-Soar "/api/actions/$id"
+                if ($a.status -ne 'rolled_back') { throw "$($a.action.type) : statut $($a.status) : $($a.history[-1].detail)" }
+            }
+            if (Test-Blocked $attackerIp) { throw "$attackerIp toujours bloquée" }
+            $p = Get-PortState 22; $s = Get-AliceStatus
+            if ($p -ne 'open' -or $s -ne 'P') { throw "port 22 : $p, alice : $s" }
+            $h = (Invoke-Soar "/api/actions/$($block.id)").history.status -join ' -> '
+            "port 22 : $p, alice : $s ; historique du blocage : $h"
+        }
+    }
+
+    # --- 4. Isolement d'hôte ---------------------------------------------------------
+    $t4 = [DateTimeOffset]::UtcNow.AddSeconds(-5)
+    Write-Host '> victime : curl | sh (rejeu auditd) avec le SOAR en approval'
+    Invoke-Victim 'replay-auditd' | Out-Null
+    $iso = @(Wait-Actions $t4 { $_.playbook.id -eq 'isolate-host-c2' -and $_.status -eq 'pending_approval' })
+    Test-Step 'Isolement proposé pour victim-linux' {
+        if (-not $iso) { throw 'aucune action isolate_host en attente' }
+        "action $($iso[0].id) : « $($iso[0].history[-1].detail) »"
+    }
+    if ($iso) {
+        $before = Get-PortState 80
+        Invoke-Decision $iso[0].id 'approve'
+        Test-Step 'Quarantaine : attaquant coupé, logs toujours transmis' {
+            $a = Invoke-Soar "/api/actions/$($iso[0].id)"
+            if ($a.status -ne 'executed') { throw "statut $($a.status) : $($a.history[-1].detail)" }
+            if (-not (Test-Quarantine)) { throw 'table nftables lab_quarantine absente' }
+            $p = Get-PortState 80
+            if ($before -ne 'open' -or $p -ne 'filtered') { throw "port 80 vu par l'attaquant : $before avant, $p pendant" }
+            # Une ligne de syslog écrite PENDANT la quarantaine doit arriver dans OpenSearch
+            $probe = "sonde-quarantaine-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+            Invoke-Victim "logger -t phase6 $probe" | Out-Null
+            $q = '{"size":1,"query":{"match_phrase":{"message":"' + $probe + '"}}}'
+            $hit = $null
+            foreach ($i in 1..10) {
+                Start-Sleep -Seconds 3
+                $hit = ($q | docker compose exec -T opensearch curl -sk -u "admin:$osPw" -H 'Content-Type: application/json' 'https://localhost:9200/siem-events-*/_search' --data-binary '@-' | ConvertFrom-Json).hits.hits
+                if ($hit) { break }
+            }
+            if (-not $hit) { throw "la sonde syslog $probe n'est pas arrivée dans OpenSearch" }
+            "port 80 vu par l'attaquant : $before -> $p ; sonde syslog reçue pendant la quarantaine"
+        }
+        Invoke-Decision $iso[0].id 'rollback'
+        Test-Step 'Levée de la quarantaine' {
+            $a = Invoke-Soar "/api/actions/$($iso[0].id)"
+            if ($a.status -ne 'rolled_back') { throw "statut $($a.status) : $($a.history[-1].detail)" }
+            if (Test-Quarantine) { throw 'table lab_quarantine toujours présente' }
+            $p = Get-PortState 80
+            if ($p -ne 'open') { throw "port 80 vu par l'attaquant : $p" }
+            "port 80 : $p"
+        }
+    }
+
+    # --- 5. Sécurité de la chaîne de réponse -------------------------------------------
+    Test-Step 'API : jeton et en-tête anti-CSRF exigés' {
+        $e1 = Get-SoarError { Invoke-Soar '/api/actions' -NoAuth }
+        $e2 = Get-SoarError { Invoke-Soar "/api/actions/$($spare.id)/approve" 'POST' -NoCsrf }
+        if ($e1.code -ne 401) { throw "sans jeton : HTTP $($e1.code)" }
+        if ($e2.code -ne 403) { throw "sans X-SIEM-Request : HTTP $($e2.code)" }
+        'sans jeton : 401 ; POST sans en-tête X-SIEM-Request : 403'
+    }
+    Test-Step 'Agent : refuse les ordres venant de l''attaquant' {
+        $out = docker compose exec -T attacker sh -c "wget -qO- --header 'Authorization: Bearer devine-moi' --post-data '{}' http://victim-linux:7070/v1/release 2>&1" 2>$null
+        $out = $out -join ' '
+        if ($out -notmatch '401|403') { throw "réponse inattendue : $out" }
+        "réponse de l'agent : $(([regex]::Match($out, 'HTTP/\S+ \d{3}[^\r\n]*')).Value)"
+    }
+}
+finally {
+    # Nettoyage de secours (accès direct de l'opérateur au lab), si une étape a échoué
+    if ($cleanup) {
+        if (Test-Quarantine) { Write-Host '! nettoyage : levée de la quarantaine' -ForegroundColor Yellow; Invoke-Victim 'nft delete table inet lab_quarantine' | Out-Null }
+        if (Test-Blocked $attackerIp) { Write-Host '! nettoyage : déblocage de l''attaquant' -ForegroundColor Yellow; Invoke-Victim "nft delete element inet lab_fw blocklist4 { $attackerIp }" | Out-Null }
+        if ((Get-AliceStatus) -eq 'L') { Write-Host '! nettoyage : déverrouillage d''alice' -ForegroundColor Yellow; Invoke-Victim 'usermod -U alice' | Out-Null }
+    }
+    # --- 6. Retour au réglage de .env (dry-run) ------------------------------------------
+    Set-SoarMode $null
+}
+
+Test-Step 'Retour en dry-run : une action en attente ne peut plus être exécutée' {
+    if (-not $spare) { throw 'pas d''action en attente pour ce test' }
+    $e = Get-SoarError { Invoke-Soar "/api/actions/$($spare.id)/approve" 'POST' }
+    if ($e.code -ne 409 -or $e.body -notmatch 'SOAR_MAX_MODE') { throw "approbation : HTTP $($e.code) $($e.body)" }
+    Invoke-Decision $spare.id 'reject'
+    $a = Invoke-Soar "/api/actions/$($spare.id)"
+    if ($a.status -ne 'rejected') { throw "statut après refus : $($a.status)" }
+    "approbation refusée (« $(($e.body | ConvertFrom-Json).error) »), puis action refusée par l'analyste"
+}
+Test-Step 'État final du lab : rien ne reste appliqué' {
+    $left = @()
+    if (Test-Quarantine) { $left += 'quarantaine' }
+    if (Test-Blocked $attackerIp) { $left += "blocage de $attackerIp" }
+    if ((Get-AliceStatus) -ne 'P') { $left += 'alice verrouillée' }
+    if ($left) { throw ($left -join ', ') }
+    if ((Get-MaxMode) -ne 'dry-run') { throw "SOAR_MAX_MODE effectif : $(Get-MaxMode)" }
+    'pas de quarantaine, pas de blocage, alice active ; SOAR revenu en dry-run'
+}
+
+Write-Host ''
+Write-Host 'Page de validation : http://localhost:9102 (nom libre + SOAR_API_TOKEN de .env)'
+if ($fail -eq 0) { Write-Host 'Phase 6 OK' -ForegroundColor Green; exit 0 }
+Write-Host "$fail vérification(s) en échec" -ForegroundColor Red; exit 1

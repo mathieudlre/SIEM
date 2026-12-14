@@ -12,6 +12,10 @@ touch /var/log/audit/audit.log
 rm -f /run/rsyslogd.pid
 rsyslogd
 
+# Agent de réponse (API sur le port 7070, appelée par le SOAR uniquement).
+# Root : il verrouille des comptes et pilote le firewall local (nftables).
+/usr/local/bin/lab-agent &
+
 ssh-keygen -A >/dev/null
 # -D : premier plan (PID 1 du conteneur). Pas de -e : on veut les logs dans syslog.
 exec /usr/sbin/sshd -D

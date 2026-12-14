@@ -3,12 +3,15 @@
 //!   siemctl replay --source windows datasets/windows/*.json
 //!   siemctl replay --source cloudtrail tests/samples/cloudtrail/stop_logging.json
 //!   siemctl attack-update --version 20.1
+//!   siemctl soar list --status pending_approval
+//!   siemctl soar approve <id>
 //!
-//! Le mot de passe de l'entrée de rejeu est lu dans REPLAY_PASSWORD, ou à
-//! défaut dans le fichier .env du dépôt (clé REPLAY_PASSWORD).
+//! Les secrets (REPLAY_PASSWORD, SOAR_API_TOKEN) sont lus dans l'environnement,
+//! ou à défaut dans le fichier .env du dépôt.
 
 mod attack_update;
 mod replay;
+mod soar;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
@@ -54,6 +57,39 @@ enum Command {
         #[arg(long, default_value = "../rules/attack/enterprise-attack.json")]
         output: PathBuf,
     },
+    /// Actions de réponse (SOAR) : lister, approuver, refuser, défaire.
+    Soar {
+        #[command(subcommand)]
+        action: SoarCommand,
+        /// Adresse de l'API de siem-soar.
+        #[arg(
+            long,
+            env = "SOAR_URL",
+            default_value = "http://127.0.0.1:9102",
+            global = true
+        )]
+        url: String,
+        /// Nom qui signe la décision dans le journal (par défaut : l'utilisateur courant).
+        #[arg(long, global = true)]
+        by: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum SoarCommand {
+    /// Liste les actions (filtre facultatif : pending_approval, executed, simulated...).
+    List {
+        #[arg(long)]
+        status: Option<String>,
+    },
+    /// Affiche une action et son historique.
+    Show { id: String },
+    /// Approuve une action en attente : elle est exécutée.
+    Approve { id: String },
+    /// Refuse une action en attente.
+    Reject { id: String },
+    /// Défait une action exécutée.
+    Rollback { id: String },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -85,7 +121,7 @@ async fn main() -> Result<()> {
             batch,
             rate,
         } => {
-            let password = replay_password()?;
+            let password = env_value("REPLAY_PASSWORD")?;
             let opts = replay::ReplayOptions {
                 url: &url,
                 source: source.path(),
@@ -113,14 +149,28 @@ async fn main() -> Result<()> {
             println!("total : {total}");
         }
         Command::AttackUpdate { version, output } => attack_update::run(&version, &output).await?,
+        Command::Soar { action, url, by } => {
+            let by = by
+                .or_else(|| std::env::var("USERNAME").ok())
+                .or_else(|| std::env::var("USER").ok())
+                .unwrap_or_else(|| "siemctl".into());
+            let client = soar::Client::new(url, by, env_value("SOAR_API_TOKEN")?)?;
+            match action {
+                SoarCommand::List { status } => client.list(status.as_deref()).await?,
+                SoarCommand::Show { id } => client.show(&id).await?,
+                SoarCommand::Approve { id } => client.decide(&id, "approve").await?,
+                SoarCommand::Reject { id } => client.decide(&id, "reject").await?,
+                SoarCommand::Rollback { id } => client.decide(&id, "rollback").await?,
+            }
+        }
     }
     Ok(())
 }
 
-/// REPLAY_PASSWORD (environnement) ou, à défaut, la ligne correspondante de .env
+/// Variable d'environnement ou, à défaut, la ligne correspondante de .env
 /// (dossier courant ou parents).
-fn replay_password() -> Result<String> {
-    if let Ok(p) = std::env::var("REPLAY_PASSWORD") {
+fn env_value(name: &str) -> Result<String> {
+    if let Ok(p) = std::env::var(name) {
         return Ok(p);
     }
     let mut dir = std::env::current_dir()?;
@@ -131,13 +181,13 @@ fn replay_password() -> Result<String> {
                 .with_context(|| format!("lecture de {}", candidate.display()))?;
             if let Some(v) = text
                 .lines()
-                .find_map(|l| l.strip_prefix("REPLAY_PASSWORD="))
+                .find_map(|l| l.strip_prefix(name).and_then(|r| r.strip_prefix('=')))
             {
                 return Ok(v.trim().to_owned());
             }
         }
         if !dir.pop() {
-            bail!("REPLAY_PASSWORD introuvable (ni dans l'environnement, ni dans un .env)");
+            bail!("{name} introuvable (ni dans l'environnement, ni dans un .env)");
         }
     }
 }

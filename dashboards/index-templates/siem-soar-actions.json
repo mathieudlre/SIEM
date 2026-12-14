@@ -1,0 +1,40 @@
+{
+  "index_patterns": ["siem-soar-actions"],
+  "priority": 100,
+  "template": {
+    "settings": { "number_of_shards": 1, "number_of_replicas": 0, "refresh_interval": "1s" },
+    "mappings": {
+      "dynamic": "strict",
+      "properties": {
+        "id":         { "type": "keyword" },
+        "@timestamp": { "type": "date" },
+        "updated":    { "type": "date" },
+        "expires_at": { "type": "date" },
+        "mode":       { "type": "keyword" },
+        "status":     { "type": "keyword" },
+        "result":     { "type": "text" },
+        "rollback":   { "type": "object", "enabled": false },
+        "playbook":   { "properties": { "id": { "type": "keyword" }, "name": { "type": "keyword" } } },
+        "alert": {
+          "properties": {
+            "id": { "type": "keyword" }, "rule": { "type": "keyword" },
+            "level": { "type": "keyword" }, "message": { "type": "text" }
+          }
+        },
+        "action": {
+          "properties": {
+            "type": { "type": "keyword" }, "agent": { "type": "keyword" },
+            "target": { "type": "keyword" }, "duration_secs": { "type": "long" }
+          }
+        },
+        "history": {
+          "properties": {
+            "@timestamp": { "type": "date" }, "status": { "type": "keyword" },
+            "by": { "type": "keyword" }, "detail": { "type": "text" }
+          }
+        }
+      }
+    }
+  },
+  "_meta": { "description": "Journal SOAR : un document par action de réponse, avec son historique (conservé, pas d'ISM)", "managed_by": "siem-init" }
+}

@@ -107,6 +107,7 @@ services:
       - NATS_VECTOR_PASSWORD=${NATS_VECTOR_PASSWORD:?définir NATS_VECTOR_PASSWORD dans .env}
       - NATS_ENGINE_PASSWORD=${NATS_ENGINE_PASSWORD:?définir NATS_ENGINE_PASSWORD dans .env}
       - NATS_NOTIFIER_PASSWORD=${NATS_NOTIFIER_PASSWORD:?définir NATS_NOTIFIER_PASSWORD dans .env}
+      - NATS_SOAR_PASSWORD=${NATS_SOAR_PASSWORD:?définir NATS_SOAR_PASSWORD dans .env}
     mem_limit: 256m
     volumes:
       - ./config/nats/nats-server.conf:/etc/nats/nats-server.conf:ro
@@ -277,6 +278,62 @@ services:
     restart: unless-stopped
     logging: *default-logging
 
+  # ---------------------------------------------------------------------------
+  # Réponse automatisée (SOAR, Rust) : playbooks, validation humaine, journal
+  # ---------------------------------------------------------------------------
+  siem-soar:
+    build:
+      context: ./engine
+      args:
+        BIN: siem-soar
+    image: siem-lab/soar:dev
+    container_name: siem-soar
+    environment:
+      - NATS_URL=nats://nats:4222
+      - NATS_USER=soar
+      - NATS_PASSWORD_FILE=/run/secrets/nats_soar_password
+      - OPENSEARCH_URL=https://opensearch:9200
+      - OPENSEARCH_USER=admin
+      - OPENSEARCH_PASSWORD_FILE=/run/secrets/opensearch_admin_password
+      - OPENSEARCH_TLS_INSECURE=true
+      # Plafond global : dry-run par défaut, rien n'est exécuté
+      - SOAR_MAX_MODE=${SOAR_MAX_MODE:-dry-run}
+      - SOAR_APPROVAL_TTL_SECS=${SOAR_APPROVAL_TTL_SECS:-3600}
+      # Agents de réponse joignables : UNIQUEMENT des machines du lab
+      - SOAR_AGENTS=victim-linux=http://victim-linux:7070
+      - LAB_AGENT_TOKEN_FILE=/run/secrets/lab_agent_token
+      - SOAR_API_TOKEN_FILE=/run/secrets/soar_api_token
+      - SIEM_RULES_ROOT=/etc/siem/rules
+      - PLAYBOOKS_DIR=/etc/siem/playbooks
+      - API_ADDR=0.0.0.0:9102
+      - METRICS_ADDR=0.0.0.0:9103
+      - RUST_LOG=info
+    secrets:
+      - nats_soar_password
+      - opensearch_admin_password
+      - lab_agent_token
+      - soar_api_token
+    volumes:
+      - ./rules:/etc/siem/rules:ro
+      - ./playbooks:/etc/siem/playbooks:ro
+    mem_limit: 64m
+    ports:
+      - "127.0.0.1:9102:9102"   # page et API de validation (authentifiées)
+    networks:
+      siem: {}
+      lab: {}                   # pour joindre les agents (victim-linux:7070)
+    depends_on:
+      siem-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/app", "healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    logging: *default-logging
+
   # Serveur SMTP du lab : reçoit les emails d'alerte, AUCUN n'est relayé vers
   # l'extérieur. Interface web : http://localhost:8025
   mailpit:
@@ -331,15 +388,26 @@ services:
   # Lab : victime Linux et attaquant (réseau isolé)
   # ---------------------------------------------------------------------------
   victim-linux:
-    build: ./lab/victim-linux
+    build:
+      context: ./lab/victim-linux
+      additional_contexts:
+        engine: ./engine        # sources Rust de lab-agent (compilé dans l'image)
     image: siem-lab/victim-linux:dev
     container_name: siem-victim-linux
     hostname: victim-linux
+    # lab-agent pose la quarantaine nftables, dans l'espace réseau de la victime seulement
+    cap_add: [NET_ADMIN]
     environment:
       - LAB_VICTIM_PASSWORD=${LAB_VICTIM_PASSWORD:?définir LAB_VICTIM_PASSWORD dans .env}
+      - LAB_AGENT_TOKEN_FILE=/run/secrets/lab_agent_token
+      - LAB_AGENT_ALLOWED_HOSTS=siem-soar          # seul client accepté
+      - LAB_AGENT_PROTECTED_HOSTS=vector,siem-soar # jamais bloqués
+      - LAB_AGENT_LOG_COLLECTORS=vector            # restent joignables en quarantaine
+    secrets:
+      - lab_agent_token
     labels:
       siem.lab: "true"        # cible autorisée pour les actions SOAR (phase 6)
-    mem_limit: 96m
+    mem_limit: 128m
     networks: [lab]
     depends_on:
       vector:
@@ -450,3 +518,10 @@ secrets:
   # Facultatif : vide = notifications dans le journal seulement
   discord_webhook_url:
     environment: DISCORD_WEBHOOK_URL
+  # SOAR (phase 6)
+  nats_soar_password:
+    environment: NATS_SOAR_PASSWORD
+  lab_agent_token:
+    environment: LAB_AGENT_TOKEN
+  soar_api_token:
+    environment: SOAR_API_TOKEN

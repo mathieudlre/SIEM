@@ -1,0 +1,20 @@
+# Isole du réseau un hôte qui télécharge et exécute une charge, ou qui contacte
+# un serveur malveillant connu (commande et contrôle). L'agent garde ouverts le
+# canal de gestion (le SOAR, pour lever l'isolement) et l'envoi des logs ; tout le
+# reste est coupé, y compris les sessions déjà ouvertes de l'attaquant.
+id: isolate-host-c2
+name: Isoler un hôte compromis (charge téléchargée ou C2)
+description: Met victim-linux en quarantaine réseau via son agent.
+enabled: true
+mode: approval
+trigger:
+  rules:
+    - 5c9385ea-b88d-4260-afdd-2afdec343b00   # téléchargement exécuté par un shell (curl | sh)
+    - cc4fcb0f-5d65-4937-a3b6-f492eb2141f8   # connexion sortante vers une IP malveillante
+  min_level: high
+  conditions:
+    # seuls les hôtes équipés d'un agent peuvent être isolés
+    host.name: [victim-linux]
+actions:
+  - type: isolate_host
+    agent: victim-linux

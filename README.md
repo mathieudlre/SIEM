@@ -14,7 +14,7 @@ Un SIEM de homelab pour apprendre. La collecte, le stockage et la visualisation 
 | 3 | Sources Windows (rejeu OTRF), CloudTrail, M365, nginx, firewall nftables, Suricata + 7 règles | ✅ |
 | 4 | Corrélation avec état (seuils, valeurs distinctes, séquences), ATT&CK v20, threat intel, score de risque | ✅ |
 | 5 | Notifications (regroupement, Discord, email), 4 dashboards versionnés, santé de la pipeline | ✅ |
-| 6 | SOAR : playbooks, modes, rollback | ⏳ |
+| 6 | SOAR : playbooks YAML, modes dry-run / approval / auto, validation humaine, journal, retour arrière, agent de réponse | ✅ |
 | 7 | Tests et durcissement | ⏳ |
 
 ## Architecture
@@ -26,7 +26,7 @@ flowchart LR
     W[Rejeu OTRF<br/>Sysmon / Security]
     WV[VM Windows optionnelle<br/>Winlogbeat]
     N[Suricata<br/>+ Zeek option]
-    FW[lab-agent firewall<br/>logs nftables]
+    FW[Firewall nftables<br/>du lab]
     WEB[Nginx victime]
     C[Rejeu CloudTrail / M365]
   end
@@ -35,11 +35,14 @@ flowchart LR
   V -->|_bulk| OS[(OpenSearch)]
   NATS --> E[Moteur Rust<br/>Sigma · corrélation · ATT&CK · TI · dédup]
   E -->|alertes| OS
-  E -->|webhook| D[Discord / email]
-  E -->|playbooks| S[SOAR]
-  S -->|HTTP| FW
-  S -->|HTTP| AD[lab-agent<br/>annuaire simulé]
-  S -->|proxy socket restreint| DK[Isolation conteneurs<br/>label siem.lab=true]
+  E -->|alerts.*| NATS
+  NATS -->|alerts.*| NT[siem-notify<br/>regroupement]
+  NT --> D[Discord / email]
+  NATS -->|alerts.*| S[siem-soar<br/>playbooks · modes · journal]
+  A[Analyste<br/>page :9102 · siemctl] -->|approuve · refuse · défait| S
+  S -->|journal des actions| OS
+  S -->|HTTP + jeton| AG[lab-agent sur la victime<br/>blocage IP · comptes · quarantaine]
+  AG -.->|nftables · usermod| L
   E -->|/metrics| P[Prometheus]
   OS --> OSD[OpenSearch Dashboards]
   TI[AbuseIPDB · OTX · MISP option · IOC locaux] -.-> E
@@ -49,7 +52,7 @@ flowchart LR
 
 - **Vector écrit à la fois dans OpenSearch et dans NATS.** Si le moteur Rust est arrêté (recompilation, crash), la recherche brute continue de fonctionner, et JetStream garde les événements jusqu'à ce que le moteur les reprenne.
 - **Un seul schéma, ECS** (Elastic Common Schema). Toutes les sources y sont converties dans Vector, avant le bus. Le moteur ne voit donc qu'un seul format.
-- **Le moteur n'a aucun privilège système.** Les actions de réponse passent par des services du lab (API HTTP) ou par un proxy Docker restreint.
+- **Le moteur n'a aucun privilège système, le SOAR non plus.** Une action de réponse est demandée à un **agent installé sur la machine du lab** (`lab-agent`, comme un EDR), par une API HTTP authentifiée. Le SOAR n'a ni socket Docker, ni accès root : il ne peut agir que sur les machines qui portent un agent.
 
 ## Budget mémoire
 
@@ -61,7 +64,7 @@ L'hôte a 31 Go ; la VM WSL2 de Docker Desktop en voit 16 Go.
 | opensearch-dashboards | 1 Go | 0 | Node.js |
 | nats | 256 Mo | 0 | JetStream sur disque, plafonné à 2 Go |
 | vector | 256 Mo | 1 | ~50 Mo mesurés |
-| victim-linux | 96 Mo | 1 | ~5 Mo mesurés |
+| victim-linux | 128 Mo | 1 | ~5 Mo mesurés, plus `lab-agent` (phase 6, ~3 Mo) |
 | attacker | 64 Mo | 1 | |
 | siem-init | 64 Mo | 1 | S'arrête après l'initialisation |
 | siem-engine (Rust) | 256 Mo | 2 | Image d'environ 100 Mo (build multi-étapes) |
@@ -70,7 +73,7 @@ L'hôte a 31 Go ; la VM WSL2 de Docker Desktop en voit 16 Go.
 | mailpit | 64 Mo | 5 | Serveur SMTP du lab |
 | suricata | 768 Mo | 3 | ~435 Mo mesurés : règles ET Open en mémoire, 2 threads |
 | victim-web (nginx), lab-firewall | 64 Mo chacun | 3 | Moins de 5 Mo mesurés |
-| lab-agent (SOAR) | ~64 Mo | 6 | |
+| siem-soar (Rust) | 64 Mo | 6 | Playbooks, API de validation |
 | **Total socle (fin de projet)** | **≈ 6 Go** | | |
 | zeek (profil `zeek`) | 512 Mo | option | |
 | MISP (profil `misp`) | ≈ 3 Go | option | |
@@ -104,6 +107,7 @@ Au bout d'environ une minute, les trois services doivent être à l'état `healt
 | Emails d'alerte (Mailpit) | http://localhost:8025 | — |
 | Métriques des notifications | http://localhost:9101/metrics | — |
 | Métriques du moteur | http://localhost:9100/metrics | — |
+| Validation des actions SOAR | http://localhost:9102 | nom libre (il signe la décision) / `SOAR_API_TOKEN` |
 
 Vérification rapide de l'état du cluster :
 
@@ -132,13 +136,13 @@ Pour explorer les événements : dans Dashboards, ouvre **Discover** et choisis 
 
 | Conteneur | Rôle | Réseau |
 |---|---|---|
-| `victim-linux` | Debian 13 avec sshd et rsyslog. Compte `alice` (mot de passe `LAB_VICTIM_PASSWORD`, sudo sans mot de passe) | `siem-lab` |
+| `victim-linux` | Debian 13 avec sshd et rsyslog. Compte `alice` (mot de passe `LAB_VICTIM_PASSWORD`, sudo sans mot de passe). Agent de réponse `lab-agent` sur le port 7070 (phase 6) | `siem-lab` |
 | `victim-web` | nginx 1.30, logs d'accès en JSON envoyés en syslog UDP | espace réseau de `victim-linux` |
-| `lab-firewall` | nftables avec journalisation (NFLOG → ulogd2 → JSON). SSH et HTTP sont acceptés, tout le reste est refusé. Le set `blocklist4` sera utilisé par le SOAR | espace réseau de `victim-linux` |
+| `lab-firewall` | nftables avec journalisation (NFLOG → ulogd2 → JSON). SSH et HTTP sont acceptés, tout le reste est refusé. Le set `blocklist4` (entrées avec expiration) est alimenté par le SOAR | espace réseau de `victim-linux` |
 | `suricata` | Suricata 8.0.8 avec les règles ET Open (téléchargées au build) et 2 règles du lab (`collectors/suricata/local.rules`) | espace réseau de `victim-linux` |
 | `attacker` | Alpine avec ssh, sshpass, nmap (avec les scripts NSE), hydra, curl | `siem-lab` |
 
-Le réseau `siem-lab` est `internal` : il n'a aucune route vers Internet ni vers ton réseau local. Seul Vector est relié à la fois au lab et au backend du SIEM.
+Le réseau `siem-lab` est `internal` : il n'a aucune route vers Internet ni vers ton réseau local. Seuls Vector (pour recevoir les logs) et `siem-soar` (pour joindre les agents) sont reliés à la fois au lab et au backend du SIEM.
 
 **Un « serveur » fait de quatre conteneurs.** nginx, le firewall et Suricata partagent l'espace réseau de `victim-linux` (`network_mode: service:victim-linux`). Ils ont donc la même adresse IP, et **les capteurs voient tout le trafic qui arrive sur ce serveur**, exactement comme sur une machine réelle.
 
@@ -206,7 +210,7 @@ rules/        sigma/, correlation/, mappings/ (champs Sigma → ECS)
 playbooks/    playbooks SOAR en YAML
 dashboards/   saved objects NDJSON, politiques ISM, index templates
 datasets/     scripts de téléchargement des jeux publics (données non versionnées)
-lab/          conteneurs du lab : victimes, attaquant, lab-agent
+lab/          conteneurs du lab : victimes, attaquant, firewall (lab-agent : engine/crates)
 scripts/      simulate_attacks.sh, chargement des dashboards, vérifications
 tests/        detection/ : cas de détection (doit / ne doit pas déclencher) ; samples/ : échantillons de rejeu
 docs/         notes de conception
@@ -237,6 +241,10 @@ Workspace Cargo dans `engine/` :
 | `siem-core` | Types partagés : l'événement ECS typé (`serde`), l'alerte ECS, les niveaux |
 | `siem-sigma` | Chargement des règles, mapping Sigma → ECS, calcul du logsource, évaluation. C'est une façade autour de [`rsigma`](https://github.com/timescale/rsigma) |
 | `siem-engine` | Le binaire : consommateur JetStream, écriture `_bulk` dans OpenSearch, publication sur `alerts.<niveau>`, métriques Prometheus |
+| `siem-notify` | Notifications : routage, regroupement, Discord, email |
+| `siem-soar` | Réponse : playbooks, modes, API de validation, journal, retour arrière |
+| `lab-agent` | Agent de réponse compilé dans l'image de la victime : exécute les actions, sans shell |
+| `siemctl` | Outil en ligne de commande : rejeu, mise à jour ATT&CK, validation SOAR |
 
 **Garantie « au moins une fois ».** Un lot d'événements n'est acquitté auprès de NATS qu'après l'écriture de ses alertes. En cas d'échec, il est rendu à NATS et retraité. Les identifiants d'alerte sont déterministes (UUID v5 de la règle et de l'événement), donc un retraitement ne crée jamais de doublon.
 
@@ -443,9 +451,95 @@ Une modification faite à la souris dans l'interface est **écrasée** au procha
 
 **Vérification de bout en bout** : `./scripts/check_phase5.ps1`. Le script contrôle le regroupement, le routage par niveau, les emails, l'import des dashboards, et vérifie que **chaque champ utilisé par une visualisation existe et peut être agrégé**.
 
+## Réponse automatisée (SOAR)
+
+Le service `siem-soar` lit les alertes sur NATS, avec son propre compte en lecture seule. Pour chaque alerte, il cherche les playbooks qui la concernent et **propose** leurs actions. Une action n'est exécutée que par un **agent** installé sur la machine visée : `lab-agent`, sur `victim-linux`.
+
+### Les trois modes
+
+| Mode | Ce qui se passe |
+|---|---|
+| `dry-run` | Rien n'est exécuté. L'action est journalisée avec le statut `simulated` (« aurait pu bloquer… ») |
+| `approval` | L'action attend la décision d'un analyste (`pending_approval`). Sans décision dans le délai `SOAR_APPROVAL_TTL_SECS` (1 h), elle expire |
+| `auto` | L'action est exécutée immédiatement |
+
+Le **mode effectif** d'une action est le **plus prudent** des deux réglages : celui du playbook et le plafond global `SOAR_MAX_MODE` de `.env`. Ce plafond vaut `dry-run` par défaut : **tant qu'on n'y touche pas, rien n'est jamais exécuté**, quel que soit le mode écrit dans les playbooks. Le plafond s'applique aussi au moment de l'approbation : une action proposée en `approval` ne peut plus être exécutée si le plafond est redescendu à `dry-run`.
+
+Pour essayer le mode `approval` sans modifier `.env`, le temps d'une session PowerShell :
+
+```powershell
+$env:SOAR_MAX_MODE = 'approval'; docker compose up -d siem-soar
+```
+
+Et pour revenir au réglage de `.env` :
+
+```powershell
+Remove-Item env:SOAR_MAX_MODE; docker compose up -d siem-soar
+```
+
+### Les actions du lab
+
+| Action (`type`) | Effet sur `victim-linux` | Retour arrière |
+|---|---|---|
+| `block_ip` | L'IP est ajoutée au set `blocklist4` du firewall, **avec une expiration** (`duration`, 1 h par défaut, entre 1 min et 7 jours) | L'IP est retirée du set |
+| `disable_account` | Compte local : verrouillé (`usermod -L`), et ses sessions sont fermées. Compte de l'**annuaire simulé** (`administrator`, `bob`, `svc-backup2`, `dev-alice`) : marqué désactivé, comme dans un AD | Compte réactivé |
+| `isolate_host` | **Quarantaine nftables** : tout le trafic est coupé, sessions établies comprises, **sauf** le canal de gestion (le SOAR, pour lever l'isolement) et l'envoi des logs vers Vector | Table de quarantaine supprimée |
+
+**Ce que l'agent refuse, même avec le bon jeton** : bloquer l'IP de Vector, du SOAR ou de `127.0.0.1` ; désactiver `root` ; recevoir un ordre d'une autre adresse que celle de `siem-soar`. Les cibles (IP, nom de compte) sont validées par le SOAR, puis une seconde fois par l'agent, et les commandes sont lancées **sans shell** : une alerte forgée ne peut pas injecter de commande. Chaque action est inscrite dans le syslog de la victime, donc dans le SIEM.
+
+### Valider une action
+
+- **Dans le navigateur** : http://localhost:9102. Le navigateur demande un nom et un mot de passe. Le nom est libre : il **signe** la décision dans le journal. Le mot de passe est `SOAR_API_TOKEN` (dans `.env`). Les boutons proposent *Approuver*, *Refuser* ou *Retour arrière*, selon le statut.
+- **En ligne de commande**, depuis le dossier `engine` (le jeton est lu dans `.env`) :
+
+```powershell
+cargo run -q -p siemctl -- soar list --status pending_approval
+```
+
+```powershell
+cargo run -q -p siemctl -- soar approve <id>
+```
+
+Les autres sous-commandes sont `show <id>` (l'action et son historique), `reject <id>` et `rollback <id>`.
+
+**Le journal** est l'index OpenSearch `siem-soar-actions` : un document par action, avec son historique complet (proposée, approuvée par…, exécutée, défaite). C'est la source de vérité : une action en attente survit au redémarrage du service. L'identifiant d'une action dérive du playbook et de l'alerte : une alerte livrée deux fois par NATS ne propose pas deux fois la même action.
+
+**Vérification de bout en bout** : `./scripts/check_phase6.ps1`. Le script vérifie d'abord le `dry-run`, puis passe **temporairement** en `approval`. Il lance un vrai bruteforce avec hydra et approuve le blocage et la désactivation proposés. Il constate leurs effets (port SSH filtré, compte verrouillé), puis les défait. Il fait ensuite de même avec l'isolement d'hôte, en vérifiant que les logs arrivent toujours pendant la quarantaine. Il revient enfin en `dry-run` et contrôle que **rien ne reste appliqué**. Il faut **15 minutes entre deux exécutions**, le délai de silence des corrélations de bruteforce.
+
 ## Ajouter un playbook
 
-Cette procédure sera rédigée à la phase 6.
+1. **Écrire le playbook** dans `playbooks/<id>.yml` :
+
+```yaml
+id: block-bruteforce-source            # unique ; sert à calculer l'identifiant des actions
+name: Bloquer l'IP source d'un bruteforce
+description: ...
+enabled: true
+mode: approval                         # dry-run | approval | auto (plafonné par SOAR_MAX_MODE)
+trigger:
+  rules:                               # name: ou id: de règles Sigma ou de corrélations
+    - bruteforce_auth
+    - bruteforce_then_success
+  min_level: medium                    # facultatif
+  conditions:                          # facultatif : champ de l'alerte -> valeurs acceptées
+    host.name: [victim-linux]
+actions:
+  - type: block_ip                     # block_ip | disable_account | isolate_host
+    agent: victim-linux                # un agent déclaré dans SOAR_AGENTS
+    target_field: source.ip            # champ de l'alerte qui donne la cible
+    duration: 1h                       # block_ip seulement : s, m, h ou d
+```
+
+   Un champ inconnu (une faute de frappe comme `targetfield`) est **refusé**, ainsi qu'une règle ou un agent qui n'existe pas. `isolate_host` vise toujours l'hôte de l'alerte (`host.name`), qui doit être celui de l'agent.
+2. **Recharger le SOAR** : `docker compose restart siem-soar`. Les logs listent chaque playbook avec son mode effectif :
+
+```powershell
+docker compose logs siem-soar | Select-String 'playbook chargé'
+```
+
+3. **Le tester en `dry-run`** : déclencher l'alerte, puis lire `cargo run -q -p siemctl -- soar list`. L'action apparaît avec le statut `simulated`. Si la cible est invalide (champ absent de l'alerte), l'action apparaît en `failed` avec la raison.
+
+Une **nouvelle sorte d'action** demande deux modifications : l'agent (`engine/crates/lab-agent`, une route et sa commande inverse) et `ActionKind` dans `siem-soar`.
 
 ## Dépannage
 
@@ -477,6 +571,11 @@ Cette procédure sera rédigée à la phase 6.
 | Une règle ne se déclenche jamais | Logsource non calculé, ou champ non mappé vers ECS | Ajouter un `tests/detection/<règle>/match_*.json` qui reproduit l'événement réel, puis `cargo test -p siem-sigma` ; vérifier `logsources.yml` et `ecs.yml` |
 | `cargo` : `can't find crate for std` ou `cargo.exe … not applicable` | Toolchain Rust incomplète (installation interrompue) | `rustup toolchain uninstall stable`, puis `rustup toolchain install stable` |
 | Des événements n'arrivent pas | Rupture quelque part dans la chaîne | `docker compose logs vector` ; `docker compose exec victim-linux tail /var/log/syslog` ; http://localhost:8222/jsz |
+| Une alerte ne produit aucune action SOAR | Aucun playbook ne correspond (règle, niveau, conditions), ou l'alerte date d'avant le premier démarrage de `siem-soar` (seules les nouvelles alertes sont traitées) | `docker compose logs siem-soar` : la liste des playbooks chargés et les actions proposées |
+| Les actions restent en `simulated` | `SOAR_MAX_MODE=dry-run` : c'est le réglage par défaut voulu | Passer temporairement en `approval` (voir « Réponse automatisée ») |
+| Action en `failed` : `agent : HTTP 403 : adresse source non autorisée` | `siem-soar` a été recréé et a changé d'adresse IP | L'agent la re-résout automatiquement ; refaire l'action. Si cela persiste : `docker compose restart victim-linux` |
+| La victime est restée en quarantaine (SOAR arrêté, journal perdu…) | Le canal de gestion est coupé ou l'action n'est plus dans le journal | Levée manuelle (accès direct au lab) : `docker compose exec victim-linux nft delete table inet lab_quarantine` |
+| `siem-soar` redémarre en boucle : `règle inconnue` ou `agent inconnu` | Un playbook référence une règle ou un agent qui n'existe pas | Corriger le playbook ; l'erreur nomme le fichier en cause |
 
 ## Licences tierces
 

@@ -1,0 +1,19 @@
+# Bloque sur le firewall du lab l'adresse IP à l'origine d'un bruteforce.
+# Le blocage expire seul après `duration` (timeout nftables) : une IP partagée
+# (NAT, VPN) ne reste pas bannie indéfiniment par erreur.
+id: block-bruteforce-source
+name: Bloquer l'IP source d'un bruteforce
+description: Ajoute l'IP source à la liste de blocage du firewall de victim-linux pendant 1 heure.
+enabled: true
+# dry-run | approval | auto ; le mode effectif reste plafonné par SOAR_MAX_MODE
+mode: approval
+trigger:
+  rules:
+    - bruteforce_auth            # corrélation : 5 échecs en 5 min depuis la même IP
+    - bruteforce_then_success    # corrélation : bruteforce PUIS succès
+  min_level: medium
+actions:
+  - type: block_ip
+    agent: victim-linux
+    target_field: source.ip
+    duration: 1h

@@ -1,4 +1,5 @@
-# Victime Linux du lab : sshd + rsyslog.
+# syntax=docker/dockerfile:1
+# Victime Linux du lab : sshd + rsyslog + lab-agent (agent de réponse, façon EDR).
 # Les logs sont transférés à Vector en syslog RFC 5424 sur TCP.
 #
 # auditd n'est PAS lancé ici : sous Docker Desktop (WSL2), le démon Docker vit
@@ -6,11 +7,25 @@
 # configuration de l'audit hors du namespace initial (EPERM, même en --privileged).
 # Les enregistrements d'audit sont donc REJOUÉS (replay-auditd) dans
 # /var/log/audit/audit.log ; la suite de la chaîne est identique à la réalité.
+
+# --- Étape 1 : compilation de lab-agent depuis le workspace Rust ----------------
+# Contexte supplémentaire « engine » (docker-compose : additional_contexts). On ne
+# copie que les sources : le dossier target/ du poste (plusieurs Go) n'est pas envoyé.
+FROM rust:1.100.1-slim-trixie AS agent
+WORKDIR /src
+COPY --from=engine Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY --from=engine crates ./crates
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/src/target,sharing=locked \
+    cargo build --release --locked -p lab-agent \
+ && cp target/release/lab-agent /usr/local/bin/lab-agent
+
+# --- Étape 2 : la victime -----------------------------------------------------
 FROM debian:13.8-slim
 
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      openssh-server rsyslog sudo procps iproute2 \
+      openssh-server rsyslog sudo procps iproute2 nftables \
  && rm -rf /var/lib/apt/lists/*
 
 # Utilisateur du lab : mot de passe injecté au démarrage depuis .env,
@@ -26,6 +41,7 @@ RUN sed -i 's/^session\s\+required\s\+pam_loginuid.so/session optional pam_login
 COPY sshd_config   /etc/ssh/sshd_config.d/10-lab.conf
 COPY rsyslog.conf  /etc/rsyslog.conf
 COPY entrypoint.sh /entrypoint.sh
+COPY --from=agent /usr/local/bin/lab-agent /usr/local/bin/lab-agent
 COPY auditd-replay/sample.log       /opt/auditd-replay/sample.log
 COPY auditd-replay/replay-auditd.sh /usr/local/bin/replay-auditd
 RUN chmod +x /entrypoint.sh /usr/local/bin/replay-auditd \

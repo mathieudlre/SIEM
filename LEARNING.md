@@ -173,6 +173,34 @@ SOAR (*Security Orchestration, Automation and Response*) consiste à automatiser
 2. **Un journal d'audit** de chaque action.
 3. **Le rollback** : chaque action connaît son action inverse (débloquer l'IP, réactiver le compte).
 
+### Ce qu'on a appris en phase 6
+
+**Le contenu d'une alerte est une entrée hostile.** L'IP, le nom de compte ou l'hôte viennent des logs, donc en partie de l'attaquant. Trois défenses s'empilent :
+- la cible est **validée** deux fois, par le SOAR puis par l'agent : une IP doit être une IP ; un compte, un nom POSIX qui ne commence pas par `-` ;
+- les commandes sont lancées **sans shell** (`Command::new("nft").args(...)`), si bien qu'une valeur comme `1.2.3.4; flush ruleset` n'est jamais interprétée ;
+- l'agent **refuse certaines cibles**. Si un attaquant forge des logs avec l'IP de Vector comme source, un SOAR naïf bloquerait lui-même son collecteur de logs : **le SIEM se rendrait aveugle tout seul**. Vector, le SOAR, `127.0.0.1` et `root` ne sont donc jamais des cibles acceptées.
+
+**Le moindre privilège, façon EDR.** La solution la plus simple pour isoler un conteneur serait de donner le socket Docker au SOAR. Mais ce socket équivaut à un accès root sur la machine hôte, hors du lab. Ici, le SOAR ne fait que **demander** : chaque machine porte un agent qui sait faire trois choses précises, n'obéit qu'à une seule adresse munie d'un jeton, et inscrit chaque ordre dans le syslog. C'est le modèle des EDR (CrowdStrike, Defender…) : le SOC ordonne, l'agent local exécute.
+
+**Un interrupteur général.** `SOAR_MAX_MODE` plafonne tous les playbooks : le mode effectif est le *minimum* des deux. Une seule variable remet tout le SOAR en `dry-run`, y compris pour les actions déjà proposées. En Rust, il suffit de déclarer l'énumération `DryRun < Approval < Auto` dans cet ordre : `#[derive(PartialOrd, Ord)]` fournit la comparaison, et `pb.mode.min(max_mode)` dit tout.
+
+**Une réponse doit pouvoir être défaite, et oubliée.** Chaque réponse de l'agent contient la requête inverse, enregistrée dans le journal. Un blocage d'IP porte en plus une **expiration** (`timeout` des sets nftables) : une IP partagée (NAT, VPN) bannie à tort se libère seule. La quarantaine, elle, coupe aussi les **sessions déjà ouvertes** (pas de règle `ct state established` générale). Elle garde deux portes : le canal de gestion, sans lequel personne ne pourrait lever l'isolement, et l'envoi des logs, sans lequel on ne verrait plus ce que fait la machine isolée.
+
+**Décider sans réseau, agir ensuite.** Les décisions (quelles actions, quel mode, peut-on approuver, peut-on défaire) sont des fonctions pures, testées sans OpenSearch ni agent. Le reste n'est que de l'orchestration. Le journal dans OpenSearch est la **source de vérité** : une validation en attente survit à un redémarrage. L'identifiant d'une action dérive du playbook et de l'alerte (UUID v5), donc une alerte livrée deux fois ne propose pas deux fois la même action.
+
+**Une page d'approbation est une cible.** Si l'analyste est connecté, une page piégée pourrait poster `approve` à sa place (CSRF). L'API exige donc un en-tête `X-SIEM-Request` : un navigateur refuse de l'ajouter depuis un autre site sans autorisation CORS. Et comme la page affiche des valeurs venues de l'attaquant, elle les insère avec `textContent`, jamais avec `innerHTML` (XSS).
+
+**Deux incidents de la phase :**
+- deux images compilées en parallèle partageaient le même cache Cargo de BuildKit, et l'extraction des crates est entrée en collision (`File exists`). Le correctif est `sharing=locked` sur les montages de cache ;
+- après la recréation de `siem-soar`, son adresse IP pouvait changer alors que l'agent gardait l'ancienne en cache 30 s : les ordres légitimes étaient refusés. Désormais, une requête munie d'un **jeton valide** mais venue d'une adresse inconnue force une nouvelle résolution DNS. Une requête sans jeton n'en déclenche jamais, ce qui évite d'offrir à l'attaquant un moyen de saturer le DNS.
+
+- NIST SP 800-61 Rev. 3, réponse aux incidents : https://csrc.nist.gov/pubs/sp/800/61/r3/final
+- MITRE D3FEND (contre-mesures : isolement réseau, verrouillage de compte) : https://d3fend.mitre.org/
+- Sets nftables (`timeout`, `flags interval`) : https://wiki.nftables.org/wiki-nftables/index.php/Sets
+- OWASP, injection de commandes : https://cheatsheetseries.owasp.org/cheatsheets/OS_Command_Injection_Defense_Cheat_Sheet.html
+- OWASP, CSRF (en-tête personnalisé) : https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html
+- axum : https://docs.rs/axum/0.8.9/axum/
+
 ## 6 bis. Alerting et fatigue d'alerte
 
 **La fatigue d'alerte** est l'ennemi numéro un d'un SOC. Quand un canal reçoit 200 messages par jour, les analystes cessent de les lire, et la vraie attaque passe inaperçue. Notifier, c'est donc d'abord **choisir de ne pas notifier**. Trois leviers sont en place :

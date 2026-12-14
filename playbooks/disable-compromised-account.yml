@@ -1,0 +1,18 @@
+# Désactive un compte dont les identifiants sont probablement compromis.
+# Sur victim-linux, le compte local est verrouillé et ses sessions sont fermées ;
+# un compte du « directory » simulé du lab (administrator, svc-backup2...) y est
+# marqué désactivé : c'est l'équivalent de la désactivation dans l'AD.
+id: disable-compromised-account
+name: Désactiver un compte compromis
+description: Verrouille le compte et ferme ses sessions après un bruteforce réussi ou une connexion depuis une IP malveillante.
+enabled: true
+mode: approval
+trigger:
+  rules:
+    - bruteforce_then_success
+    - 80cf12ac-0f4c-4610-87cf-c11ada5921b7   # connexion réussie depuis une IP malveillante (threat intel)
+  min_level: high
+actions:
+  - type: disable_account
+    agent: victim-linux
+    target_field: user.name
