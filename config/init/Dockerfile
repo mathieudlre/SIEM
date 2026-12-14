@@ -4,7 +4,7 @@
 # CLI nats : binaire officiel de la release, vérifié par son SHA-256 publié
 # (https://github.com/nats-io/natscli/releases). nats-box 0.20.2 embarquait la
 # CLI 0.5.1, compilée avec une version vulnérable de golang.org/x/net.
-FROM alpine:3.25.0 AS nats
+FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS nats
 ARG TARGETARCH=amd64
 ARG NATS_CLI_VERSION=0.5.2
 ARG NATS_CLI_SHA256_amd64=9dddf92072bba154c11a08165718fb6ee42af1f25ce4f1bb284d2fc141abcff2
@@ -16,7 +16,7 @@ RUN apk add --no-cache curl unzip \
  && echo "${sum}  /tmp/nats.zip" | sha256sum -c - \
  && unzip -j /tmp/nats.zip "${name}/nats" -d /usr/local/bin
 
-FROM alpine:3.25.0
+FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 RUN apk upgrade --no-cache && apk add --no-cache curl jq openssl
 COPY --from=nats /usr/local/bin/nats /usr/local/bin/nats
 COPY init.sh /init.sh

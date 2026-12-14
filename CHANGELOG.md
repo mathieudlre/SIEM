@@ -5,6 +5,21 @@ Les phases 0 à 7 ont été reconstituées à partir de l'historique Git.
 
 ## [Non publié]
 
+### Lot 1 — Durcissement rapide
+#### Sécurité
+- **NATS, moindre privilège** : nouveau compte `admin`, seul autorisé à administrer JetStream, utilisé uniquement par `siem-init`. Vector ne peut plus que publier sur `events.>` ; le moteur ne garde que son consommateur du stream `EVENTS` et la publication des alertes ; notificateur et SOAR ne peuvent plus supprimer de consommateur. Vérifié par `check_phase7.ps1` (tests non destructifs).
+- **Mot de passe NATS de l'init** passé par l'environnement de la CLI, plus en argument (visible dans la liste des processus). Nouvelle clé `NATS_ADMIN_PASSWORD` : lancer `./scripts/init_env.ps1` après la mise à jour.
+- **Comparaison des jetons** (`siem-soar`, `lab-agent`) : nouvelle crate `siem-auth`, empreintes SHA-256 comparées en temps constant ; la longueur du secret ne fuit plus. Décodeur Base64 maison remplacé par la crate `base64`.
+- **Entrée de rejeu Vector** : 2 000 événements/s au plus, 256 Kio par événement ; un événement trop gros est remplacé par un témoin `oversized` indexé (protège le sink NATS, `max_payload` 1 Mo).
+- **Images épinglées par digest** (Compose, Dockerfiles, outils de la CI) : une image republiée sous le même tag n'est plus prise sans revue.
+
+#### Corrigé
+- README : retrait des profils Compose `zeek` et `misp`, qui n'existaient pas.
+
+#### Ajouté
+- `docs/TECHNICAL_DEBT.md` (suivi de la dette DEBT-01 à DEBT-08).
+- Tests : `siem-auth` (3), Bearer exact dans l'API SOAR, 2 tests Vector du rejeu (taille), contrôle NATS dans `check_phase7.ps1`.
+
 ### Lot 0 — CI et chaîne d'approvisionnement
 #### Ajouté
 - Intégration continue GitHub Actions (`.github/workflows/ci.yml`) : rustfmt, clippy, tests Rust, `vector test` et `vector validate`, syntaxe Docker Compose, recherche de secrets dans tout l'historique (gitleaks), audit des dépendances Rust (cargo-deny : avis RustSec, licences, provenance), construction et scan Trivy des images du SIEM. Exécution aussi chaque lundi.

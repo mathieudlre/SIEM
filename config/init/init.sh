@@ -95,7 +95,11 @@ for f in /ism/*.json; do
 done
 
 # --- 4. Streams NATS JetStream ------------------------------------------------
-NATS="nats --server nats://nats:4222 --user engine --password ${NATS_ENGINE_PASSWORD}"
+# Compte « admin » (seul autorisé à administrer JetStream). Identifiants passés par
+# l'environnement de la CLI (NATS_USER, NATS_PASSWORD), jamais en argument : un
+# argument est visible dans la liste des processus.
+export NATS_URL="nats://nats:4222" NATS_USER="admin" NATS_PASSWORD="${NATS_ADMIN_PASSWORD:?NATS_ADMIN_PASSWORD manquant (voir .env)}"
+NATS="nats"
 # Options figées à la création (stockage, rétention, réplicas)
 CREATE_ONLY_OPTS="--storage file --retention limits --replicas 1"
 

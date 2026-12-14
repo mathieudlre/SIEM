@@ -102,6 +102,36 @@ Test-Step 'Moindre privilège : chaque service limité à ses index' {
     $res -join ' ; '
 }
 
+# --- 3 bis. Comptes NATS (lot 1) --------------------------------------------------------
+# CLI nats de l'image siem-lab/init, sur le réseau du SIEM. Le mot de passe passe par
+# l'environnement (jamais en argument). Tests NON destructifs : une lecture d'un stream
+# interdit, et une suppression visant un stream qui N'EXISTE PAS (un compte autorisé
+# reçoit « stream not found », un compte interdit n'obtient aucune réponse).
+function Invoke-NatsAs($user, $password, [string[]]$natsArgs) {
+    $env:SIEM_CHECK_NATS_PW = $password
+    try {
+        $out = docker compose run --rm --no-deps -T -e NATS_URL=nats://nats:4222 -e NATS_USER=$user `
+            -e NATS_PASSWORD=$env:SIEM_CHECK_NATS_PW --entrypoint nats siem-init --timeout 3s @natsArgs 2>&1
+    } finally { Remove-Item env:SIEM_CHECK_NATS_PW }
+    ($out | Select-Object -Last 1) -as [string]
+}
+Test-Step 'NATS : seul « admin » administre JetStream' {
+    $tests = @(
+        @('vector', 'NATS_VECTOR_PASSWORD', @('stream', 'info', 'EVENTS'), $false, 'vector lit EVENTS'),
+        @('vector', 'NATS_VECTOR_PASSWORD', @('stream', 'rm', 'SIEM_CHECK_NO_SUCH_STREAM', '-f'), $false, 'vector supprime un stream'),
+        @('engine', 'NATS_ENGINE_PASSWORD', @('stream', 'info', 'ALERTS'), $false, 'engine lit ALERTS'),
+        @('engine', 'NATS_ENGINE_PASSWORD', @('stream', 'rm', 'SIEM_CHECK_NO_SUCH_STREAM', '-f'), $false, 'engine supprime un stream'),
+        @('admin', 'NATS_ADMIN_PASSWORD', @('stream', 'rm', 'SIEM_CHECK_NO_SUCH_STREAM', '-f'), $true, 'admin (témoin)')
+    )
+    $res = foreach ($t in $tests) {
+        $line = Invoke-NatsAs $t[0] (Get-EnvValue $t[1]) $t[2]
+        $answered = $line -match 'not found'          # réponse de l'API = droit accordé
+        if ($answered -ne $t[3]) { throw "$($t[4]) : $(if ($answered) { 'AUTORISÉ' } else { 'refusé' }) ($line)" }
+        "$($t[4]) : $(if ($answered) { 'autorisé' } else { 'refusé' })"
+    }
+    $res -join ' ; '
+}
+
 # --- 4. Conteneurs durcis ------------------------------------------------------------------
 Test-Step 'Conteneurs Rust : non root, aucune capacité, pas d''élévation' {
     $res = foreach ($c in 'siem-engine', 'siem-notify', 'siem-soar') {

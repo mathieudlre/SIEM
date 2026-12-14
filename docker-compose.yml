@@ -66,7 +66,7 @@ services:
   # Stockage et recherche
   # ---------------------------------------------------------------------------
   opensearch:
-    image: opensearchproject/opensearch:3.10.0
+    image: opensearchproject/opensearch:3.10.0@sha256:02d6d6e40c820ae08233b60540aa5d3d9364d64e2dc724e38d6c8c794879b2a0
     container_name: siem-opensearch
     security_opt: ["no-new-privileges:true"]
     environment:
@@ -112,7 +112,7 @@ services:
     logging: *default-logging
 
   opensearch-dashboards:
-    image: opensearchproject/opensearch-dashboards:3.10.0
+    image: opensearchproject/opensearch-dashboards:3.10.0@sha256:90e839fc7fb3ac80fbe87b0a08fe378ed9b7cb52fcbafa08840915f2b152bcf1
     container_name: siem-dashboards
     security_opt: ["no-new-privileges:true"]
     environment:
@@ -149,11 +149,12 @@ services:
   # Bus de messages
   # ---------------------------------------------------------------------------
   nats:
-    image: nats:2.15.3-alpine
+    image: nats:2.15.3-alpine@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a
     container_name: siem-nats
     security_opt: ["no-new-privileges:true"]
     command: ["-c", "/etc/nats/nats-server.conf"]
     environment:
+      - NATS_ADMIN_PASSWORD=${NATS_ADMIN_PASSWORD:?définir NATS_ADMIN_PASSWORD dans .env (./scripts/init_env.ps1)}
       - NATS_VECTOR_PASSWORD=${NATS_VECTOR_PASSWORD:?définir NATS_VECTOR_PASSWORD dans .env}
       - NATS_ENGINE_PASSWORD=${NATS_ENGINE_PASSWORD:?définir NATS_ENGINE_PASSWORD dans .env}
       - NATS_NOTIFIER_PASSWORD=${NATS_NOTIFIER_PASSWORD:?définir NATS_NOTIFIER_PASSWORD dans .env}
@@ -187,7 +188,7 @@ services:
       - OPENSEARCH_ENGINE_PASSWORD=${OPENSEARCH_ENGINE_PASSWORD:?définir OPENSEARCH_ENGINE_PASSWORD dans .env}
       - OPENSEARCH_SOAR_PASSWORD=${OPENSEARCH_SOAR_PASSWORD:?définir OPENSEARCH_SOAR_PASSWORD dans .env}
       - OPENSEARCH_DASHBOARDS_PASSWORD=${OPENSEARCH_DASHBOARDS_PASSWORD:?définir OPENSEARCH_DASHBOARDS_PASSWORD dans .env}
-      - NATS_ENGINE_PASSWORD=${NATS_ENGINE_PASSWORD}
+      - NATS_ADMIN_PASSWORD=${NATS_ADMIN_PASSWORD:?définir NATS_ADMIN_PASSWORD dans .env (./scripts/init_env.ps1)}
       - EVENTS_RETENTION_DAYS=${EVENTS_RETENTION_DAYS:-14}
       - EVENTS_STREAM_MAX_AGE=${EVENTS_STREAM_MAX_AGE:-24h}
       - EVENTS_STREAM_MAX_BYTES=${EVENTS_STREAM_MAX_BYTES:-1GB}
@@ -214,7 +215,7 @@ services:
   # Collecte et normalisation ECS
   # ---------------------------------------------------------------------------
   vector:
-    image: timberio/vector:0.63.0-debian
+    image: timberio/vector:0.63.0-debian@sha256:66a72f7c2ba5e0a8a188cf8d5ea50eb7f9802b24150190fed33e577eb60bba54
     container_name: siem-vector
     security_opt: ["no-new-privileges:true"]
     command: ["--config", "/etc/vector/conf.d/*.yaml"]
@@ -403,7 +404,7 @@ services:
   # Serveur SMTP du lab : reçoit les emails d'alerte, AUCUN n'est relayé vers
   # l'extérieur. Interface web : http://localhost:8025
   mailpit:
-    image: axllent/mailpit:v1.35.1
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
     container_name: siem-mailpit
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -436,7 +437,7 @@ services:
     logging: *default-logging
 
   prometheus:
-    image: prom/prometheus:v3.17.0
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     container_name: siem-prometheus
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -487,7 +488,7 @@ services:
 
   # Capteurs et services du "serveur" victim-linux (même espace réseau)
   victim-web:
-    image: nginx:1.30.9-alpine
+    image: nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
     container_name: siem-victim-web
     network_mode: "service:victim-linux"
     volumes:

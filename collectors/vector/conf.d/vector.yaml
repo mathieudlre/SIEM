@@ -75,10 +75,44 @@ transforms:
     route:
       nginx: '.appname == "nginx"'
 
+  # --- Protection de l'entrée de rejeu (lot 1) ---------------------------------
+  # Débit maximal : au-delà, les événements sont écartés et comptés
+  # (vector_component_discarded_events_total{component_id="replay_throttle"}).
+  # siemctl replay envoie 500 événements/s par défaut : très en dessous.
+  replay_throttle:
+    type: throttle
+    inputs: [replay_http]
+    threshold: 2000
+    window_secs: 1
+
+  # Taille maximale d'un événement : 256 Kio. Un événement plus gros dépasserait
+  # vite max_payload de NATS (1 Mo) et bloquerait le sink (when_full: block).
+  replay_size:
+    type: route
+    inputs: [replay_throttle]
+    route:
+      ok: 'length(encode_json(.)) <= 262144'
+
+  # Événement trop gros : remplacé par un événement témoin, indexé et visible.
+  # Rien ne disparaît sans bruit.
+  replay_oversized:
+    type: remap
+    inputs: [replay_size._unmatched]
+    source: |
+      size = length(encode_json(.))
+      path = string(.replay_path) ?? ""
+      . = {
+        "@timestamp": now(),
+        "message": "événement de rejeu écarté : trop volumineux",
+        "event": {"module": "unknown", "kind": "event"},
+        "tags": ["oversized", "replay"],
+        "siem": {"oversized": {"bytes": size, "replay_path": path}}
+      }
+
   # Aiguillage du rejeu selon le chemin de l'URL
   replay_router:
     type: route
-    inputs: [replay_http]
+    inputs: [replay_size.ok]
     route:
       windows: 'starts_with(string(.replay_path) ?? "", "/windows")'
       cloudtrail: 'starts_with(string(.replay_path) ?? "", "/cloudtrail")'
@@ -101,7 +135,7 @@ sinks:
   # ---------------------------------------------------------------------------
   opensearch_events:
     type: elasticsearch
-    inputs: &event_outputs [linux_route._unmatched, auditd_ecs, windows_parse, cloudtrail_parse, m365_parse, nginx_parse, firewall_parse, suricata_parse, replay_unknown]
+    inputs: &event_outputs [linux_route._unmatched, auditd_ecs, windows_parse, cloudtrail_parse, m365_parse, nginx_parse, firewall_parse, suricata_parse, replay_unknown, replay_oversized]
     endpoints: ["https://opensearch:9200"]
     api_version: v8
     mode: bulk

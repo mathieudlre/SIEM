@@ -11,7 +11,7 @@
 # --- Étape 1 : compilation de lab-agent depuis le workspace Rust ----------------
 # Contexte supplémentaire « engine » (docker-compose : additional_contexts). On ne
 # copie que les sources : le dossier target/ du poste (plusieurs Go) n'est pas envoyé.
-FROM rust:1.100.1-slim-trixie AS agent
+FROM rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS agent
 WORKDIR /src
 COPY --from=engine Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY --from=engine crates ./crates
@@ -21,7 +21,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
  && cp target/release/lab-agent /usr/local/bin/lab-agent
 
 # --- Étape 2 : la victime -----------------------------------------------------
-FROM debian:13.8-slim
+FROM debian:13.8-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
