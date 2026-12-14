@@ -1,0 +1,112 @@
+# =============================================================================
+# SIEM hybride de lab : phase 0 (socle stockage + bus)
+#
+# Budget mémoire de cette phase : ~4,3 Go
+#   opensearch            3072 Mo (heap 1536 Mo)
+#   opensearch-dashboards 1024 Mo
+#   nats                   256 Mo
+#
+# Tous les ports sont liés à 127.0.0.1 : rien n'est exposé sur ton réseau.
+# =============================================================================
+name: siem-lab
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # ---------------------------------------------------------------------------
+  # Stockage et recherche
+  # ---------------------------------------------------------------------------
+  opensearch:
+    image: opensearchproject/opensearch:3.10.0
+    container_name: siem-opensearch
+    environment:
+      - cluster.name=siem-lab
+      - node.name=siem-opensearch
+      - discovery.type=single-node          # un seul nœud, pas d'élection
+      - bootstrap.memory_lock=true          # pas de swap pour la heap JVM
+      - OPENSEARCH_JAVA_OPTS=-Xms${OPENSEARCH_HEAP:-1536m} -Xmx${OPENSEARCH_HEAP:-1536m}
+      - OPENSEARCH_INITIAL_ADMIN_PASSWORD=${OPENSEARCH_ADMIN_PASSWORD:?définir OPENSEARCH_ADMIN_PASSWORD dans .env}
+      # Seuils disque adaptés à un PC (bloque l'écriture avant de remplir le disque)
+      - cluster.routing.allocation.disk.watermark.low=85%
+      - cluster.routing.allocation.disk.watermark.high=90%
+      - cluster.routing.allocation.disk.watermark.flood_stage=95%
+    ulimits:
+      memlock: { soft: -1, hard: -1 }
+      nofile: { soft: 65536, hard: 65536 }
+    mem_limit: 3g
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+    ports:
+      - "127.0.0.1:9200:9200"
+    networks: [siem]
+    healthcheck:
+      # $$ : échappe le $ pour que la variable soit lue DANS le conteneur
+      test: ["CMD-SHELL", "curl -sk -u admin:$$OPENSEARCH_INITIAL_ADMIN_PASSWORD https://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
+    restart: unless-stopped
+    logging: *default-logging
+
+  opensearch-dashboards:
+    image: opensearchproject/opensearch-dashboards:3.10.0
+    container_name: siem-dashboards
+    environment:
+      - OPENSEARCH_HOSTS=["https://opensearch:9200"]
+      - OPENSEARCH_USERNAME=admin
+      - OPENSEARCH_PASSWORD=${OPENSEARCH_ADMIN_PASSWORD}
+      - OPENSEARCH_SSL_VERIFICATIONMODE=none   # certificats de démo auto-signés (durci en phase 7)
+    mem_limit: 1g
+    ports:
+      - "127.0.0.1:5601:5601"
+    networks: [siem]
+    depends_on:
+      opensearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s -o /dev/null -w '%{http_code}' http://localhost:5601/api/status | grep -qE '200|401'"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
+    restart: unless-stopped
+    logging: *default-logging
+
+  # ---------------------------------------------------------------------------
+  # Bus de messages
+  # ---------------------------------------------------------------------------
+  nats:
+    image: nats:2.15.3-alpine
+    container_name: siem-nats
+    command: ["-c", "/etc/nats/nats-server.conf"]
+    environment:
+      - NATS_VECTOR_PASSWORD=${NATS_VECTOR_PASSWORD:?définir NATS_VECTOR_PASSWORD dans .env}
+      - NATS_ENGINE_PASSWORD=${NATS_ENGINE_PASSWORD:?définir NATS_ENGINE_PASSWORD dans .env}
+    mem_limit: 256m
+    volumes:
+      - ./config/nats/nats-server.conf:/etc/nats/nats-server.conf:ro
+      - nats-data:/data
+    ports:
+      - "127.0.0.1:4222:4222"   # clients (moteur Rust lancé hors Docker pendant le dev)
+      - "127.0.0.1:8222:8222"   # monitoring HTTP
+    networks: [siem]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- 'http://localhost:8222/healthz?js-enabled-only=true' | grep -q ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    logging: *default-logging
+
+networks:
+  siem:
+    name: siem-backend
+
+volumes:
+  opensearch-data:
+  nats-data:

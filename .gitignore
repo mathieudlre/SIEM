@@ -1,0 +1,20 @@
+# Secrets : ne jamais versionner
+.env
+*.pem
+*.key
+
+# Rust
+engine/target/
+**/*.rs.bk
+
+# Jeux de données téléchargés (seuls les scripts de téléchargement sont versionnés)
+datasets/*
+!datasets/.gitkeep
+!datasets/README.md
+
+# Divers
+*.log
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
