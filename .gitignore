@@ -14,6 +14,9 @@ datasets/*
 
 # Divers
 *.log
+# ... sauf les échantillons de logs versionnés (rejeu, fixtures de tests)
+!lab/**/auditd-replay/*.log
+!tests/**/*.log
 .DS_Store
 Thumbs.db
 .idea/

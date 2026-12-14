@@ -1,0 +1,7 @@
+# Authentification par mot de passe autorisée : nécessaire pour simuler un bruteforce.
+PasswordAuthentication yes
+KbdInteractiveAuthentication no
+PermitRootLogin no
+UsePAM yes
+LogLevel INFO
+SyslogFacility AUTH

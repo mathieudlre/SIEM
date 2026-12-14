@@ -1,0 +1,84 @@
+# =============================================================================
+# Vector : plomberie (sources réseau, sorties, observabilité).
+# La logique de normalisation par source est dans les autres fichiers de conf.d/.
+# =============================================================================
+data_dir: /var/lib/vector
+
+# Secrets : fichiers montés par Docker Compose dans /run/secrets/<nom>.
+# Vector >= 0.63 n'interpole plus les variables d'environnement par défaut
+# (il faudrait --dangerously-allow-env-var-interpolation). Un backend de secrets
+# est plus sûr : les mots de passe ne transitent pas par l'environnement.
+# Usage : "SECRET[docker.<nom_du_fichier>]"
+secret:
+  docker:
+    type: directory
+    path: /run/secrets
+
+api:
+  enabled: true
+  address: 0.0.0.0:8686      # /health + `vector top`
+
+sources:
+  # Syslog RFC 5424 sur TCP (octet counting) : victimes Linux, firewall...
+  lab_syslog:
+    type: syslog
+    mode: tcp
+    address: 0.0.0.0:5140
+
+  # Métriques internes de Vector (débit, erreurs, buffers)
+  vector_metrics:
+    type: internal_metrics
+
+sinks:
+  # ---------------------------------------------------------------------------
+  # OpenSearch : un index par module et par jour (siem-events-system-2026.12.14)
+  # L'index template ECS et la politique ISM sont posés par le service siem-init.
+  # ---------------------------------------------------------------------------
+  opensearch_events:
+    type: elasticsearch
+    inputs: [linux_route._unmatched, auditd_ecs]
+    endpoints: ["https://opensearch:9200"]
+    api_version: v8
+    mode: bulk
+    bulk:
+      index: "siem-events-{{ event.module }}-%Y.%m.%d"
+    auth:
+      strategy: basic
+      user: admin
+      password: "SECRET[docker.opensearch_admin_password]"
+    tls:
+      verify_certificate: false   # certificat de démo auto-signé (durci en phase 7)
+    healthcheck:
+      enabled: true
+    buffer:
+      type: disk
+      max_size: 268435488          # 256 Mo : survit à une indisponibilité d'OpenSearch
+      when_full: block
+
+  # ---------------------------------------------------------------------------
+  # NATS JetStream : le moteur Rust consommera "events.<module>"
+  # ---------------------------------------------------------------------------
+  nats_events:
+    type: nats
+    inputs: [linux_route._unmatched, auditd_ecs]
+    url: "nats://nats:4222"
+    subject: "events.{{ event.module }}"
+    jetstream:
+      enabled: true
+    auth:
+      strategy: user_password
+      user_password:
+        user: vector
+        password: "SECRET[docker.nats_vector_password]"
+    encoding:
+      codec: json
+    buffer:
+      type: disk
+      max_size: 268435488
+      when_full: block
+
+  # Exposition Prometheus des métriques de Vector (scrapées en phase 2)
+  vector_prometheus:
+    type: prometheus_exporter
+    inputs: [vector_metrics]
+    address: 0.0.0.0:9598

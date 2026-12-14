@@ -9,7 +9,7 @@ Un SIEM de homelab pour apprendre. La collecte, le stockage et la visualisation 
 | Phase | Contenu | État |
 |---|---|---|
 | 0 | Arborescence, compose minimal (OpenSearch, Dashboards, NATS), docs | ✅ |
-| 1 | Collecte Linux → Vector → ECS → OpenSearch | ⏳ |
+| 1 | Collecte Linux (syslog, auth, auditd rejoué) → Vector → ECS → OpenSearch + NATS | ✅ |
 | 2 | Moteur Rust minimal + 3 règles Sigma | ⏳ |
 | 3 | Sources Windows (rejeu), réseau, cloud, web | ⏳ |
 | 4 | Corrélation, ATT&CK, threat intel | ⏳ |
@@ -60,11 +60,14 @@ L'hôte a 31 Go ; la VM WSL2 de Docker Desktop en voit 16 Go.
 | opensearch | 3 Go (heap 1,5 Go) | 0 | La heap vaut environ 50 % de la limite : le reste sert au cache disque de Lucene |
 | opensearch-dashboards | 1 Go | 0 | Node.js |
 | nats | 256 Mo | 0 | JetStream sur disque, plafonné à 2 Go |
-| vector | 256 Mo | 1 | |
+| vector | 256 Mo | 1 | ~50 Mo mesurés |
+| victim-linux | 96 Mo | 1 | ~5 Mo mesurés |
+| attacker | 64 Mo | 1 | |
+| siem-init | 64 Mo | 1 | S'arrête après l'initialisation |
 | siem-engine (Rust) | 256 Mo | 2 | |
 | prometheus | 256 Mo | 2 | Rétention 7 jours |
 | suricata | 512 Mo | 3 | |
-| victimes, attaquant, lab-agent | ~350 Mo | 1–6 | |
+| autres victimes, lab-agent | ~200 Mo | 3–6 | |
 | **Total socle (fin de projet)** | **≈ 6 Go** | | |
 | zeek (profil `zeek`) | 512 Mo | option | |
 | MISP (profil `misp`) | ≈ 3 Go | option | |
@@ -101,11 +104,45 @@ Vérification rapide de l'état du cluster :
 ./scripts/check_phase0.ps1
 ```
 
+Vérification de bout en bout de la collecte Linux : le script génère de vraies connexions SSH depuis l'attaquant, rejoue des enregistrements auditd, puis interroge OpenSearch et NATS.
+
+```powershell
+./scripts/check_phase1.ps1
+```
+
+Tests unitaires de la normalisation (Vector) :
+
+```powershell
+./scripts/test_vector.ps1
+```
+
+Pour explorer les événements : dans Dashboards, ouvre **Discover** et choisis l'index pattern `siem-events-*`. Quelques filtres utiles :
+
+- `event.action:ssh_login and event.outcome:failure` : les échecs de connexion SSH ;
+- `event.module:auditd and event.action:executed` : les commandes exécutées.
+
+## Le lab
+
+| Conteneur | Rôle | Réseau |
+|---|---|---|
+| `victim-linux` | Debian 13 avec sshd et rsyslog. Compte `alice` (mot de passe `LAB_VICTIM_PASSWORD`, sudo sans mot de passe) | `siem-lab` |
+| `attacker` | Alpine avec ssh, sshpass, nmap, hydra | `siem-lab` |
+
+Le réseau `siem-lab` est `internal` : il n'a aucune route vers Internet ni vers ton réseau local. Seul Vector est relié à la fois au lab et au backend du SIEM.
+
+Pour se connecter à la victime à la main, depuis l'attaquant :
+
+```powershell
+docker compose exec attacker ssh alice@victim-linux
+```
+
+**auditd est rejoué, pas exécuté.** Sous Docker Desktop (WSL2), le noyau refuse de configurer l'audit depuis un conteneur, même en mode `--privileged`, car Docker n'a pas accès au namespace PID initial. La victime rejoue donc des enregistrements réalistes (`docker compose exec victim-linux replay-auditd`). Le reste de la chaîne est identique à la réalité. Sur une vraie VM Linux, utilise `collectors/linux-host/audit.rules` et `lab/victim-linux/rsyslog.conf`.
+
 ## Arborescence
 
 ```
 collectors/   configs Vector (VRL par source), Suricata, Zeek
-config/       configs des services du socle (NATS…)
+config/       configs des services du socle (NATS, conteneur siem-init)
 engine/       workspace Cargo du moteur Rust
 rules/        sigma/, correlation/, mappings/ (champs Sigma → ECS)
 playbooks/    playbooks SOAR en YAML
@@ -117,9 +154,25 @@ tests/        cas de détection (doit / ne doit pas déclencher)
 docs/         notes de conception
 ```
 
-## Ajouter une source, une règle ou un playbook
+## Ajouter une source de logs
 
-Ces procédures seront rédigées aux phases 1 (source), 2 (règle) et 6 (playbook).
+Le principe : **une source = un fichier de transformations Vector + ses tests**. Le fichier convertit les logs bruts en ECS. Les sorties (OpenSearch et NATS) sont communes à toutes les sources.
+
+1. **Choisir le transport.** Si la source sait parler syslog, la faire envoyer en RFC 5424 vers `vector:5140` (TCP), sur la source `lab_syslog` qui existe déjà. Sinon, ajouter une source dans `collectors/vector/conf.d/vector.yaml` (`file`, `http_server`, `socket`…).
+2. **Créer `collectors/vector/conf.d/<source>.yaml`** avec une transformation `remap` (VRL) qui :
+   - renseigne `event.module`, `event.dataset`, `event.kind`, `event.category`, `event.type`, `event.action` et `event.outcome` ;
+   - range les champs à leur place ECS (`source.ip`, `user.name`, `process.command_line`…) ;
+   - laisse dans `message` la ligne d'origine.
+
+   Si la source arrive par `lab_syslog`, filtre sur `.appname` dans `linux_parse`, ou ajoute une sortie au `route`.
+3. **Brancher la transformation sur les sorties** en l'ajoutant aux `inputs` de `opensearch_events` et `nats_events`. L'index (`siem-events-<module>-AAAA.MM.JJ`) et le sujet NATS (`events.<module>`) découlent de `event.module`.
+4. **Écrire les tests** dans `collectors/vector/tests/<source>_test.yaml`. Il faut au moins un cas qui produit l'événement attendu, et un cas négatif (une ligne voisine qui ne doit **pas** être catégorisée).
+5. **Valider :** lancer `./scripts/test_vector.ps1`, puis `docker compose restart vector`.
+6. Si la source apporte des champs qui ont besoin d'un type précis (`ip`, `date`, `long`, `wildcard`), les ajouter à `dashboards/index-templates/siem-events.json`, puis relancer `docker compose run --rm siem-init`. Le nouveau mapping s'applique aux index créés **après** cette commande.
+
+## Ajouter une règle ou un playbook
+
+Ces procédures seront rédigées aux phases 2 (règle) et 6 (playbook).
 
 ## Dépannage
 
@@ -130,6 +183,11 @@ Ces procédures seront rédigées aux phases 1 (source), 2 (règle) et 6 (playbo
 | OpenSearch s'arrête avec le code 137 | Mémoire insuffisante (OOM) | Baisser `OPENSEARCH_HEAP` ou augmenter la RAM de WSL dans `%USERPROFILE%\.wslconfig` |
 | `password … is weak` au premier démarrage | Mot de passe admin trop simple | Le renforcer dans `.env`, puis lancer `docker compose down -v` (cela **efface les données**) et `up -d` |
 | `required variable … is missing` | Le fichier `.env` est absent ou incomplet | `Copy-Item .env.example .env`, puis remplir les valeurs |
+| Vector : `authorization violation` (NATS) ou erreur 401 (OpenSearch) alors que le mot de passe est bon | Depuis la version 0.63, Vector **n'interpole plus** `${VAR}` par défaut : il envoie la chaîne littérale | Utiliser les secrets : `SECRET[docker.<nom>]`, avec un `secrets:` Compose (déjà en place ici) |
+| `vector` ne démarre pas : `service "siem-init" didn't complete successfully` | L'initialisation a échoué | `docker compose logs siem-init`, puis relancer `docker compose run --rm siem-init` (sans risque, il est idempotent) |
+| `auditctl : Operation not permitted` dans un conteneur | Restriction du noyau (namespace PID initial) sous Docker Desktop | Normal : auditd est rejoué (voir « Le lab »). Utiliser une vraie VM pour un auditd réel |
+| Un champ est de type `keyword` au lieu de `ip` ou `date` | L'index existait avant la mise à jour du template | Le template ne s'applique qu'aux nouveaux index : attendre l'index du lendemain, ou supprimer l'index du jour (données de lab) |
+| Des événements n'arrivent pas | Rupture quelque part dans la chaîne | `docker compose logs vector` ; `docker compose exec victim-linux tail /var/log/syslog` ; http://localhost:8222/jsz |
 
 ## Licences tierces
 

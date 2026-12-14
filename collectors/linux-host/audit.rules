@@ -1,0 +1,23 @@
+# Règles auditd pour une VRAIE machine Linux du lab (VM), pas pour Docker Desktop.
+# Installation : copier dans /etc/audit/rules.d/siem.rules puis `augenrules --load`.
+# Le transfert vers le SIEM se fait avec lab/victim-linux/rsyslog.conf (imfile + omfwd).
+#
+# Sous Docker Desktop (WSL2), auditd ne peut pas tourner dans un conteneur : le noyau
+# n'accepte la configuration de l'audit que depuis le namespace PID initial, auquel
+# Docker Desktop n'a pas accès. La victime conteneurisée rejoue donc des enregistrements.
+-D
+-b 8192
+-f 1
+
+# Exécution de programmes par un utilisateur connecté (ATT&CK T1059)
+# auid >= 1000 : seulement les processus issus d'une vraie session.
+-a always,exit -F arch=b64 -S execve -F auid>=1000 -F auid!=-1 -k exec_user
+
+# Modification des comptes (ATT&CK T1136, T1098)
+-w /etc/passwd  -p wa -k identity
+-w /etc/shadow  -p wa -k identity
+-w /etc/group   -p wa -k identity
+
+# Élévation de privilèges (ATT&CK T1548)
+-w /etc/sudoers   -p wa -k priv_esc
+-w /etc/sudoers.d -p wa -k priv_esc

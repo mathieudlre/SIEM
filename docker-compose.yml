@@ -1,10 +1,19 @@
 # =============================================================================
-# SIEM hybride de lab : phase 0 (socle stockage + bus)
+# SIEM hybride de lab
 #
-# Budget mémoire de cette phase : ~4,3 Go
+# Budget mémoire (phase 1) : ~4,8 Go
 #   opensearch            3072 Mo (heap 1536 Mo)
 #   opensearch-dashboards 1024 Mo
 #   nats                   256 Mo
+#   vector                 256 Mo
+#   victim-linux            96 Mo
+#   attacker                64 Mo
+#   siem-init               64 Mo (s'arrête après l'initialisation)
+#
+# Réseaux :
+#   siem-backend : services du SIEM
+#   siem-lab     : victimes + attaquant, "internal" (aucun accès Internet) ;
+#                  seul Vector est relié aux deux réseaux.
 #
 # Tous les ports sont liés à 127.0.0.1 : rien n'est exposé sur ton réseau.
 # =============================================================================
@@ -103,10 +112,113 @@ services:
     restart: unless-stopped
     logging: *default-logging
 
+  # ---------------------------------------------------------------------------
+  # Initialisation (one-shot) : index templates ECS, ISM, stream JetStream
+  # ---------------------------------------------------------------------------
+  siem-init:
+    build: ./config/init
+    image: siem-lab/init:dev
+    container_name: siem-init
+    environment:
+      - OPENSEARCH_ADMIN_PASSWORD=${OPENSEARCH_ADMIN_PASSWORD}
+      - NATS_ENGINE_PASSWORD=${NATS_ENGINE_PASSWORD}
+      - EVENTS_RETENTION_DAYS=${EVENTS_RETENTION_DAYS:-14}
+      - EVENTS_STREAM_MAX_AGE=${EVENTS_STREAM_MAX_AGE:-24h}
+      - EVENTS_STREAM_MAX_BYTES=${EVENTS_STREAM_MAX_BYTES:-1GB}
+    volumes:
+      - ./dashboards/index-templates:/templates:ro
+      - ./dashboards/ism:/ism:ro
+    mem_limit: 64m
+    networks: [siem]
+    depends_on:
+      opensearch:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+    restart: "no"
+    logging: *default-logging
+
+  # ---------------------------------------------------------------------------
+  # Collecte et normalisation ECS
+  # ---------------------------------------------------------------------------
+  vector:
+    image: timberio/vector:0.63.0-debian
+    container_name: siem-vector
+    command: ["--config", "/etc/vector/conf.d/*.yaml"]
+    environment:
+      - VECTOR_LOG=info
+    # Mots de passe lus par le backend de secrets de Vector (/run/secrets/<nom>)
+    secrets:
+      - opensearch_admin_password
+      - nats_vector_password
+    volumes:
+      - ./collectors/vector:/etc/vector:ro
+      - vector-data:/var/lib/vector         # buffers disque des sorties
+    mem_limit: 256m
+    ports:
+      - "127.0.0.1:8686:8686"   # API Vector (/health, `vector top`)
+    networks:
+      siem: {}
+      lab: {}
+    depends_on:
+      siem-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8686 && printf \"GET /health HTTP/1.0\\r\\n\\r\\n\" >&3 && grep -q ok <&3'"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    logging: *default-logging
+
+  # ---------------------------------------------------------------------------
+  # Lab : victime Linux et attaquant (réseau isolé)
+  # ---------------------------------------------------------------------------
+  victim-linux:
+    build: ./lab/victim-linux
+    image: siem-lab/victim-linux:dev
+    container_name: siem-victim-linux
+    hostname: victim-linux
+    environment:
+      - LAB_VICTIM_PASSWORD=${LAB_VICTIM_PASSWORD:?définir LAB_VICTIM_PASSWORD dans .env}
+    labels:
+      siem.lab: "true"        # cible autorisée pour les actions SOAR (phase 6)
+    mem_limit: 96m
+    networks: [lab]
+    depends_on:
+      vector:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *default-logging
+
+  attacker:
+    build: ./lab/attacker
+    image: siem-lab/attacker:dev
+    container_name: siem-attacker
+    hostname: attacker
+    labels:
+      siem.lab: "true"
+    mem_limit: 64m
+    networks: [lab]
+    restart: unless-stopped
+    logging: *default-logging
+
 networks:
   siem:
     name: siem-backend
+  lab:
+    name: siem-lab
+    internal: true            # pas de passerelle vers l'extérieur
 
 volumes:
   opensearch-data:
   nats-data:
+  vector-data:
+
+# Secrets Compose alimentés par les variables de .env, montés en fichiers
+# dans /run/secrets/ des seuls services qui les déclarent.
+secrets:
+  opensearch_admin_password:
+    environment: OPENSEARCH_ADMIN_PASSWORD
+  nats_vector_password:
+    environment: NATS_VECTOR_PASSWORD

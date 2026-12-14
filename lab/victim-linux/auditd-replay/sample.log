@@ -1,0 +1,33 @@
+# Enregistrements auditd réalistes (format RAW du noyau / de libaudit).
+# Scénario : alice se connecte depuis une IP externe, exécute des commandes,
+# télécharge un script, crée un compte "backdoor" et lit /etc/shadow.
+# IP de documentation (RFC 5737) : aucune vraie machine n'est concernée.
+
+# 1. Échec d'authentification SSH (message PAM envoyé par sshd)
+1|type=USER_AUTH msg=audit(@TS@:@SEQ@): pid=2700 uid=0 auid=4294967295 ses=4294967295 subj=unconfined msg='op=PAM:authentication grantors=? acct="alice" exe="/usr/sbin/sshd" hostname=203.0.113.50 addr=203.0.113.50 terminal=ssh res=failed'
+
+# 2. Connexion réussie
+2|type=USER_LOGIN msg=audit(@TS@:@SEQ@): pid=2710 uid=0 auid=1000 ses=5 subj=unconfined msg='op=login id=1000 exe="/usr/sbin/sshd" hostname=? addr=203.0.113.50 terminal=/dev/pts/1 res=success'
+
+# 3. Exécution simple : id
+3|type=SYSCALL msg=audit(@TS@:@SEQ@): arch=c000003e syscall=59 success=yes exit=0 a0=55d5c0a1b2c0 a1=55d5c0a1b3e0 a2=55d5c0a1b400 a3=0 items=2 ppid=2481 pid=2502 auid=1000 uid=1000 gid=1000 euid=1000 suid=1000 fsuid=1000 egid=1000 sgid=1000 fsgid=1000 tty=pts1 ses=5 comm="id" exe="/usr/bin/id" subj=unconfined key="exec_user"
+3|type=EXECVE msg=audit(@TS@:@SEQ@): argc=1 a0="id"
+3|type=CWD msg=audit(@TS@:@SEQ@): cwd="/home/alice"
+3|type=PATH msg=audit(@TS@:@SEQ@): item=0 name="/usr/bin/id" inode=1234 dev=08:01 mode=0100755 ouid=0 ogid=0 rdev=00:00 nametype=NORMAL cap_fp=0 cap_fi=0 cap_fe=0 cap_fver=0 cap_frootid=0
+3|type=PROCTITLE msg=audit(@TS@:@SEQ@): proctitle=6964
+
+# 4. Téléchargement et exécution d'un script (argument avec espaces => encodé en hexadécimal par le noyau)
+4|type=SYSCALL msg=audit(@TS@:@SEQ@): arch=c000003e syscall=59 success=yes exit=0 a0=5612a0 a1=5612b0 a2=5612c0 a3=0 items=2 ppid=2481 pid=2510 auid=1000 uid=1000 gid=1000 euid=1000 suid=1000 fsuid=1000 egid=1000 sgid=1000 fsgid=1000 tty=pts1 ses=5 comm="bash" exe="/usr/bin/bash" subj=unconfined key="exec_user"
+4|type=EXECVE msg=audit(@TS@:@SEQ@): argc=3 a0="bash" a1="-c" a2=6375726C202D7320687474703A2F2F3139382E35312E3130302E32332F782E7368207C207368
+4|type=CWD msg=audit(@TS@:@SEQ@): cwd="/tmp"
+
+# 5. sudo useradd (message USER_CMD de sudo, commande encodée en hexadécimal)
+5|type=USER_CMD msg=audit(@TS@:@SEQ@): pid=2600 uid=1000 auid=1000 ses=5 subj=unconfined msg='cwd="/home/alice" cmd=75736572616464202D6D206261636B646F6F72 exe="/usr/bin/sudo" terminal=pts/1 res=success'
+
+# 6. Création du compte (message ADD_USER de shadow-utils)
+6|type=ADD_USER msg=audit(@TS@:@SEQ@): pid=2601 uid=0 auid=1000 ses=5 subj=unconfined msg='op=adding-user acct="backdoor" exe="/usr/sbin/useradd" hostname=victim-linux addr=? terminal=pts/1 res=success'
+
+# 7. Lecture de /etc/shadow en root via sudo (euid=0)
+7|type=SYSCALL msg=audit(@TS@:@SEQ@): arch=c000003e syscall=59 success=yes exit=0 a0=5613a0 a1=5613b0 a2=5613c0 a3=0 items=2 ppid=2605 pid=2606 auid=1000 uid=0 gid=0 euid=0 suid=0 fsuid=0 egid=0 sgid=0 fsgid=0 tty=pts1 ses=5 comm="cat" exe="/usr/bin/cat" subj=unconfined key="exec_user"
+7|type=EXECVE msg=audit(@TS@:@SEQ@): argc=2 a0="cat" a1="/etc/shadow"
+7|type=CWD msg=audit(@TS@:@SEQ@): cwd="/home/alice"

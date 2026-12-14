@@ -1,0 +1,73 @@
+{
+  "index_patterns": ["siem-events-*"],
+  "priority": 100,
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0,
+      "refresh_interval": "5s",
+      "mapping.total_fields.limit": 2000
+    },
+    "mappings": {
+      "dynamic_templates": [
+        {
+          "strings_as_keyword": {
+            "match_mapping_type": "string",
+            "mapping": { "type": "keyword", "ignore_above": 1024 }
+          }
+        }
+      ],
+      "properties": {
+        "@timestamp": { "type": "date" },
+        "message":    { "type": "text" },
+        "tags":       { "type": "keyword" },
+        "ecs":   { "properties": { "version": { "type": "keyword" } } },
+        "event": {
+          "properties": {
+            "ingested": { "type": "date" },
+            "kind":     { "type": "keyword" },
+            "module":   { "type": "keyword" },
+            "dataset":  { "type": "keyword" },
+            "category": { "type": "keyword" },
+            "type":     { "type": "keyword" },
+            "action":   { "type": "keyword" },
+            "outcome":  { "type": "keyword" },
+            "severity": { "type": "long" }
+          }
+        },
+        "host":        { "properties": { "name": { "type": "keyword" }, "ip": { "type": "ip" } } },
+        "source":      { "properties": { "ip": { "type": "ip" }, "port": { "type": "long" }, "geo": { "properties": { "location": { "type": "geo_point" } } } } },
+        "destination": { "properties": { "ip": { "type": "ip" }, "port": { "type": "long" }, "geo": { "properties": { "location": { "type": "geo_point" } } } } },
+        "client":      { "properties": { "ip": { "type": "ip" } } },
+        "server":      { "properties": { "ip": { "type": "ip" } } },
+        "related":     { "properties": { "ip": { "type": "ip" }, "user": { "type": "keyword" }, "hosts": { "type": "keyword" } } },
+        "user": {
+          "properties": {
+            "name":      { "type": "keyword" },
+            "id":        { "type": "keyword" },
+            "effective": { "properties": { "name": { "type": "keyword" }, "id": { "type": "keyword" } } },
+            "target":    { "properties": { "name": { "type": "keyword" }, "id": { "type": "keyword" } } },
+            "audit":     { "properties": { "id": { "type": "keyword" } } }
+          }
+        },
+        "process": {
+          "properties": {
+            "pid":               { "type": "long" },
+            "name":              { "type": "keyword" },
+            "executable":        { "type": "keyword" },
+            "command_line":      { "type": "wildcard" },
+            "args":              { "type": "keyword" },
+            "args_count":        { "type": "long" },
+            "working_directory": { "type": "keyword" },
+            "parent": { "properties": { "pid": { "type": "long" }, "name": { "type": "keyword" }, "executable": { "type": "keyword" }, "command_line": { "type": "wildcard" } } }
+          }
+        },
+        "file": { "properties": { "path": { "type": "keyword" } } }
+      }
+    }
+  },
+  "_meta": {
+    "description": "Mapping ECS des événements normalisés du SIEM de lab",
+    "managed_by": "siem-init"
+  }
+}

@@ -21,6 +21,37 @@ Pourquoi ECS plutôt qu'OCSF ici : ECS a des champs natifs pour ATT&CK (`threat.
 - ECS : https://www.elastic.co/docs/reference/ecs
 - OCSF : https://schema.ocsf.io/
 
+### Ce qu'on a appris en phase 1
+
+**Une même action laisse plusieurs traces.** Un échec de connexion SSH apparaît deux fois :
+- dans le log de sshd : `Failed password for alice from 172.19.0.2…` ;
+- dans le log d'audit, via PAM : `type=USER_AUTH … res=failed`.
+
+Une fois normalisées, les deux traces portent `event.category: authentication` et `event.outcome: failure`. Une seule règle les couvre donc toutes les deux.
+
+**Les champs `event.*` sont le cœur d'ECS.**
+- `event.kind` dit de quoi il s'agit : un événement ou une alerte.
+- `event.category` donne la grande famille : `authentication`, `process`, `iam`…
+- `event.type` précise la nature : `start`, `creation`, `deletion`…
+- `event.action` est le verbe exact, propre à la source : `ssh_login`, `executed`…
+- `event.outcome` indique le résultat : `success` ou `failure`.
+
+Les règles de détection s'appuient surtout sur `category` et `outcome`, qui sont stables d'une source à l'autre, plutôt que sur `action`, qui varie selon les sources.
+
+**Un événement auditd est fait de plusieurs enregistrements.** Quand un programme est lancé, le noyau écrit plusieurs lignes qui partagent le même numéro de séquence :
+- `SYSCALL` : qui a lancé quoi (pid, uid, exécutable) ;
+- `EXECVE` : les arguments ;
+- `CWD` : le répertoire courant ;
+- `PATH` : les fichiers touchés.
+
+Prise seule, aucune ligne ne suffit pour détecter quoi que ce soit. La transformation `reduce` de Vector les regroupe en un seul événement. Autre piège : quand un argument contient un espace, le noyau l'écrit en hexadécimal (`a2=6375726C…`, c'est-à-dire `curl…`), et il faut le décoder.
+
+**Les tests de normalisation sont des tests de détection.** Si un champ est mal parsé, la règle qui s'appuie dessus ne se déclenchera jamais, et rien ne le signalera. Exemple réel rencontré dans cette phase : sudo n'écrit pas de `TTY=` quand la commande n'a pas de terminal, et la regex ratait ces lignes.
+
+- Langage VRL : https://vector.dev/docs/reference/vrl/
+- Tests unitaires Vector : https://vector.dev/docs/reference/configuration/unit-tests/
+- Format des enregistrements auditd : https://github.com/linux-audit/audit-documentation/wiki
+
 ## 3. Sigma
 
 Sigma est un **format de règles de détection générique**, écrit en YAML. C'est l'équivalent pour les logs de ce que YARA est pour les fichiers. Une règle décrit :
