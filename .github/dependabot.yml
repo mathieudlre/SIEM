@@ -1,0 +1,32 @@
+# Mises à jour proposées automatiquement (pull requests), une fois par semaine.
+# Chaque PR passe par la CI : tests, cargo deny et Trivy décident.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /engine
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+    groups:
+      rust-mineures:
+        update-types: [minor, patch]
+    # rsigma est épinglé exprès (=0.31.0, ADR-0003) : montée de version manuelle
+    ignore:
+      - dependency-name: "rsigma-*"
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+
+  - package-ecosystem: docker
+    directories:
+      - /engine
+      - /config/init
+      - /collectors/suricata
+      - /lab/attacker
+      - /lab/firewall
+      - /lab/victim-linux
+    schedule: { interval: weekly }
+
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule: { interval: weekly }

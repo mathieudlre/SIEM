@@ -18,7 +18,10 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 
 FROM debian:13.8-slim AS runtime
 ARG BIN=siem-engine
+# upgrade : correctifs de sécurité Debian publiés après l'image de base (le scan
+# Trivy de la CI échoue sur toute vulnérabilité HIGH/CRITICAL corrigée non appliquée)
 RUN apt-get update \
+ && apt-get upgrade -y --no-install-recommends \
  && apt-get install -y --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin siem

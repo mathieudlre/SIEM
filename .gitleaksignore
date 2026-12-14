@@ -1,0 +1,7 @@
+# Faux positifs gitleaks vérifiés à la main (lot 0, 2026-12-14).
+# Format : <commit>:<fichier>:<règle>:<ligne>. Ajouter une ligne exige une justification.
+
+# Identifiants (UUID) de règles Sigma, pas des clés d'API
+1591b75fb5667daa153f565dd83eff8e23f21d39adb86640868d213d3649a567:scripts/check_phase4.ps1:generic-api-key:30
+# Référence à une variable d'environnement ($$OPENSEARCH_INITIAL_ADMIN_PASSWORD), pas un mot de passe
+91bf9f386bfd02d8883cd3d0835483403c6a0385601f593d9a7d9c928ef55bfc:docker-compose.yml:curl-auth-user:48

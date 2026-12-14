@@ -1,0 +1,130 @@
+# Intégration continue (ADR-0010) : chaque contrôle tourne aussi en local,
+# voir docs/TESTING.md. Actions tierces épinglées par SHA de commit ; outils
+# lancés depuis leurs images officielles, en version fixe.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 5 * * 1"   # chaque lundi : nouveaux avis de sécurité et CVE
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VECTOR_IMAGE: timberio/vector:0.63.0-debian
+  TRIVY_IMAGE: aquasec/trivy:0.77.0
+  GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1
+
+jobs:
+  rust:
+    name: Rust (fmt, clippy, tests)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # rustup (présent sur le runner) installe la toolchain de rust-toolchain.toml
+      - run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: engine
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      # Inclut la règle « chaque règle Sigma a un cas positif ET un cas négatif »
+      - run: cargo test --locked --workspace
+
+  dependencies:
+    name: Dépendances Rust (avis, licences, sources)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          manifest-path: engine/Cargo.toml
+          command: check
+
+  vector:
+    name: Normalisation Vector (tests et validation)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Secrets factices
+        run: |
+          mkdir -p "$RUNNER_TEMP/secrets"
+          for s in opensearch_vector_password nats_vector_password replay_password; do
+            printf 'secret-de-test' > "$RUNNER_TEMP/secrets/$s"
+          done
+      - name: vector test
+        run: |
+          docker run --rm -v "$PWD/collectors/vector:/etc/vector:ro" \
+            -v "$RUNNER_TEMP/secrets:/run/secrets:ro" --entrypoint vector "$VECTOR_IMAGE" \
+            test '/etc/vector/conf.d/*.yaml' '/etc/vector/tests/*.yaml'
+      # `vector test` ne compile que les transformations exercées par un test
+      - name: vector validate
+        run: |
+          docker run --rm -v "$PWD/collectors/vector:/etc/vector:ro" \
+            -v "$RUNNER_TEMP/secrets:/run/secrets:ro" --entrypoint vector "$VECTOR_IMAGE" \
+            validate --no-environment '/etc/vector/conf.d/*.yaml'
+
+  compose:
+    name: Docker Compose (syntaxe)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker compose --env-file .env.example config --quiet
+
+  secrets:
+    name: Secrets versionnés (gitleaks)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0          # tout l'historique, pas seulement le dernier commit
+          persist-credentials: false
+      - run: |
+          docker run --rm -v "$PWD:/repo" "$GITLEAKS_IMAGE" \
+            git /repo --redact --no-banner --gitleaks-ignore-path /repo/.gitleaksignore
+
+  images:
+    name: Image ${{ matrix.name }} (build et Trivy)
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: siem-engine, context: engine, bin: siem-engine }
+          - { name: siem-notify, context: engine, bin: siem-notify }
+          - { name: siem-soar, context: engine, bin: siem-soar }
+          - { name: init, context: config/init, bin: "" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          args=()
+          if [ -n "${{ matrix.bin }}" ]; then args+=(--build-arg "BIN=${{ matrix.bin }}"); fi
+          docker build "${args[@]}" -t "siem-ci/${{ matrix.name }}:${{ github.sha }}" "${{ matrix.context }}"
+      # Bloquant : toute vulnérabilité HIGH ou CRITICAL pour laquelle un correctif existe.
+      - name: Trivy
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
+            image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+            "siem-ci/${{ matrix.name }}:${{ github.sha }}"
