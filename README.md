@@ -25,7 +25,7 @@ flowchart LR
     L[Victime Linux<br/>sshd + rsyslog + auditd]
     W[Rejeu OTRF<br/>Sysmon / Security]
     WV[VM Windows optionnelle<br/>Winlogbeat]
-    N[Suricata<br/>+ Zeek option]
+    N[Suricata]
     FW[Firewall nftables<br/>du lab]
     WEB[Nginx victime]
     C[Rejeu CloudTrail / M365]
@@ -45,7 +45,7 @@ flowchart LR
   AG -.->|nftables · usermod| L
   E -->|/metrics| P[Prometheus]
   OS --> OSD[OpenSearch Dashboards]
-  TI[AbuseIPDB · OTX · MISP option · IOC locaux] -.-> E
+  TI[IOC locaux · AbuseIPDB · OTX · MISP externe, en option] -.-> E
 ```
 
 **Principes de conception :**
@@ -75,8 +75,8 @@ L'hôte a 31 Go ; la VM WSL2 de Docker Desktop en voit 16 Go.
 | victim-web (nginx), lab-firewall | 64 Mo chacun | 3 | Moins de 5 Mo mesurés |
 | siem-soar (Rust) | 64 Mo | 6 | Playbooks, API de validation |
 | **Total socle (fin de projet)** | **≈ 6 Go** | | |
-| zeek (profil `zeek`) | 512 Mo | option | |
-| MISP (profil `misp`) | ≈ 3 Go | option | |
+
+Zeek et une instance MISP ne font **pas** partie de la stack : il n'existe aucun profil Compose `zeek` ni `misp`. MISP peut être interrogé comme fournisseur de threat intel s'il tourne ailleurs (`MISP_URL`, voir « Threat intel »). Zeek est une piste de la roadmap ([docs/ROADMAP.md](docs/ROADMAP.md)).
 
 ## Installation
 
@@ -162,7 +162,7 @@ Ce scan web se repère à son User-Agent dans les logs nginx, et déclenche la s
 
 ## Sources rejouées : Windows, AWS, Microsoft 365
 
-Windows ne tourne pas dans Docker, et le cloud n'est pas dans le lab. Ces sources sont donc **rejouées** avec `siemctl replay`, qui les envoie au point d'entrée HTTP de Vector (`127.0.0.1:8080`). Ce point d'entrée est authentifié (`REPLAY_PASSWORD` dans `.env`), car il est aussi joignable depuis le réseau du lab : sans mot de passe, l'attaquant pourrait y injecter de faux logs.
+Windows ne tourne pas dans Docker, et le cloud n'est pas dans le lab. Ces sources sont donc **rejouées** avec `siemctl replay`, qui les envoie au point d'entrée HTTP de Vector (`127.0.0.1:8080`). Ce point d'entrée est authentifié (`REPLAY_PASSWORD` dans `.env`), car il est aussi joignable depuis le réseau du lab : sans mot de passe, l'attaquant pourrait y injecter de faux logs. Il est aussi **limité** : 2 000 événements par seconde au plus, et 256 Kio par événement. Un événement plus gros est remplacé par un événement témoin étiqueté `oversized`, visible dans `siem-events-unknown-*`.
 
 Depuis le dossier `engine` :
 
@@ -203,7 +203,7 @@ docker compose exec attacker ssh alice@victim-linux
 ## Arborescence
 
 ```
-collectors/   configs Vector (VRL par source), Suricata, Zeek
+collectors/   configs Vector (VRL par source), Suricata
 config/       configs des services du socle (OpenSearch, NATS, Prometheus, conteneurs siem-init et certs-init)
 engine/       workspace Cargo du moteur Rust
 rules/        sigma/, correlation/, mappings/ (champs Sigma → ECS)

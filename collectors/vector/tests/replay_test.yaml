@@ -1,0 +1,51 @@
+# Tests de la protection de l'entrée de rejeu (lot 1) : limite de taille.
+# Le débit (throttle) n'est pas testable en test unitaire Vector : il est vérifié
+# par la métrique vector_component_discarded_events_total.
+tests:
+  - name: "Rejeu : un événement de plus de 256 Kio est remplacé par un témoin indexé"
+    inputs:
+      - insert_at: replay_size
+        type: vrl
+        source: |
+          s = "0123456789abcdef"
+          s = s + s
+          s = s + s
+          s = s + s
+          s = s + s
+          s = s + s
+          s = s + s
+          s = s + s
+          s = s + s
+          s = s + s
+          s = s + s
+          s = s + s
+          s = s + s
+          s = s + s
+          s = s + s
+          s = s + s
+          . = {"replay_path": "/windows", "EventID": 4688, "Message": s}
+    outputs:
+      - extract_from: replay_oversized
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.tags, ["oversized", "replay"])
+              assert_eq!(.event.module, "unknown")
+              assert_eq!(.siem.oversized.replay_path, "/windows")
+              assert!(to_int!(.siem.oversized.bytes) > 262144)
+              assert!(!exists(.Message))
+  - name: "NÉGATIF : un événement de taille normale suit le chemin habituel"
+    inputs:
+      - insert_at: replay_size
+        type: vrl
+        source: |
+          . = {"replay_path": "/inconnu", "message": "petit événement"}
+    outputs:
+      - extract_from: replay_unknown
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.tags, ["unparsed", "replay"])
+              assert_eq!(.message, "petit événement")
+    no_outputs_from:
+      - replay_oversized

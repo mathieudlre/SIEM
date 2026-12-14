@@ -10,7 +10,7 @@ Aujourd'hui, les humains passent par OpenSearch Dashboards (lecture) et par la p
 - Nouveau binaire **`siem-api`** (Rust, axum, dans le workspace) : authentification, RBAC, API REST documentée en **OpenAPI**, petite interface web de triage (HTML/JS sans framework, comme la page SOAR actuelle).
 - `siem-api` lit OpenSearch avec un compte **en lecture seule** et écrit l'état dans PostgreSQL (ADR-0004).
 - `siem-soar` devient un **exécuteur interne** : son API n'écoute plus que sur le réseau interne et n'accepte que `siem-api` (mTLS, ADR-0007). Les décisions (approuver, refuser, défaire) passent par `siem-api`, qui vérifie le rôle et transmet l'identité authentifiée.
-- Une crate partagée **`siem-auth`** (vérification des mots de passe, jetons, rôles) est créée d'abord et utilisée par `siem-soar` dès le lot 4, pour ne pas écrire deux fois l'authentification.
+- Une crate partagée **`siem-auth`** (vérification des mots de passe, jetons, rôles) porte toute l'authentification, pour ne pas l'écrire deux fois. Créée au lot 1 (comparaison de secrets, en-tête Basic), étendue au lot 4.
 
 ## Alternatives
 | Option | Pourquoi pas |

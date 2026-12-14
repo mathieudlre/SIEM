@@ -4,7 +4,7 @@
 # Code de sortie non nul si un test échoue.
 # Usage : ./scripts/test_vector.ps1
 Set-Location (Join-Path $PSScriptRoot '..')
-$image = 'timberio/vector:0.63.0-debian'
+$image = 'timberio/vector:0.63.0-debian@sha256:66a72f7c2ba5e0a8a188cf8d5ea50eb7f9802b24150190fed33e577eb60bba54'
 $secrets = Join-Path ([IO.Path]::GetTempPath()) ('vector-test-secrets-' + [guid]::NewGuid())
 New-Item -ItemType Directory $secrets | Out-Null
 try {

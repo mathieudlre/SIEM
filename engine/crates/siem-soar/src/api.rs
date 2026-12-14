@@ -23,35 +23,7 @@ pub struct ApiState {
     pub token: String,
 }
 
-fn same(a: &str, b: &str) -> bool {
-    a.len() == b.len()
-        && a.bytes()
-            .zip(b.bytes())
-            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
-            == 0
-}
-
-fn decode_base64(s: &str) -> Option<Vec<u8>> {
-    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = vec![];
-    let (mut buf, mut bits) = (0u32, 0u32);
-    for c in s.trim_end_matches('=').bytes() {
-        buf = (buf << 6) | ALPHABET.iter().position(|&a| a == c)? as u32;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((buf >> bits) as u8);
-        }
-    }
-    Some(out)
-}
-
-/// "Basic <base64(utilisateur:mot de passe)>" -> (utilisateur, mot de passe)
-fn basic_credentials(b64: &str) -> Option<(String, String)> {
-    let text = String::from_utf8(decode_base64(b64)?).ok()?;
-    let (user, pass) = text.split_once(':')?;
-    Some((user.to_owned(), pass.to_owned()))
-}
+use siem_auth::{basic_credentials, secret_eq};
 
 /// Renvoie le nom de l'auteur, ou la réponse 401.
 #[allow(clippy::result_large_err)]
@@ -61,12 +33,12 @@ fn authenticate(headers: &HeaderMap, token: &str) -> Result<String, Response> {
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
     if let Some(t) = value.strip_prefix("Bearer ")
-        && same(t, token)
+        && secret_eq(t, token)
     {
         return Ok("api".into());
     }
     if let Some((user, pass)) = value.strip_prefix("Basic ").and_then(basic_credentials)
-        && same(&pass, token)
+        && secret_eq(&pass, token)
     {
         // Le nom saisi signe la décision dans le journal : on le nettoie
         let by: String = user
@@ -222,9 +194,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn basic_auth_decoding_and_signature_sanitizing() {
+    fn basic_auth_signature_and_bearer() {
+        // Le décodage Basic est testé dans siem-auth ; ici : signature, refus, Bearer.
         // "alice:secret" en base64
-        assert_eq!(decode_base64("YWxpY2U6c2VjcmV0").unwrap(), b"alice:secret");
         let mut h = HeaderMap::new();
         h.insert(
             header::AUTHORIZATION,
@@ -232,6 +204,17 @@ mod tests {
         );
         assert_eq!(authenticate(&h, "secret").unwrap(), "alice");
         assert!(authenticate(&h, "autre").is_err());
+        // Bearer : jeton exact seulement (un préfixe correct ne suffit pas)
+        let bearer = |t: &str| {
+            let mut h = HeaderMap::new();
+            h.insert(
+                header::AUTHORIZATION,
+                format!("Bearer {t}").parse().unwrap(),
+            );
+            authenticate(&h, "secret")
+        };
+        assert_eq!(bearer("secret").unwrap(), "api");
+        assert!(bearer("secre").is_err() && bearer("secret2").is_err());
         // nom d'utilisateur hostile : nettoyé avant d'entrer dans le journal
         let mut h = HeaderMap::new();
         h.insert(

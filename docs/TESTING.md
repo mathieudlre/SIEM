@@ -18,7 +18,7 @@
 | Bout en bout | `scripts/check_phase0.ps1` à `check_phase7.ps1` | Stack démarrée | **Non** (exige la stack complète, voir limites) |
 | Simulation d'attaques | `scripts/simulate_attacks.sh` | `bash scripts/simulate_attacks.sh` | **Non** |
 
-État au lot 0 : **90 tests Rust**, 57 cas de détection, 7 scénarios de corrélation.
+État au lot 1 : **92 tests Rust**, 57 cas de détection, 7 scénarios de corrélation, 5 fichiers de tests Vector.
 
 ## Commandes locales équivalentes à la CI
 

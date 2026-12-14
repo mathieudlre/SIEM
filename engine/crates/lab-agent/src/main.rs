@@ -23,6 +23,7 @@ use axum::{Json, Router};
 use ops::Cmd;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use siem_auth::secret_eq;
 use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::sync::{Arc, Mutex};
@@ -140,21 +141,12 @@ impl AgentState {
     }
 }
 
-/// Comparaison en temps constant (pas de fuite de la longueur du préfixe correct).
-fn same(a: &str, b: &str) -> bool {
-    a.len() == b.len()
-        && a.bytes()
-            .zip(b.bytes())
-            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
-            == 0
-}
-
 fn authorize(st: &AgentState, peer: SocketAddr, headers: &HeaderMap) -> Result<(), Reply> {
     let token = headers
         .get("authorization")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "));
-    if !token.is_some_and(|t| same(t, &st.token)) {
+    if !token.is_some_and(|t| secret_eq(t, &st.token)) {
         warn!(%peer, "requête refusée : jeton absent ou invalide");
         return Err((
             StatusCode::UNAUTHORIZED,
@@ -645,11 +637,5 @@ mod tests {
                 .0,
             StatusCode::OK
         );
-    }
-
-    #[test]
-    fn constant_time_comparison() {
-        assert!(same("abc", "abc"));
-        assert!(!same("abc", "abd") && !same("abc", "ab"));
     }
 }
