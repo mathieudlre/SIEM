@@ -545,6 +545,8 @@ Une **nouvelle sorte d'action** demande deux modifications : l'agent (`engine/cr
 
 ### Les tests
 
+Les contrôles automatiques (tests, lint, Vector, audit des dépendances, secrets, scan des images) tournent aussi en **intégration continue** à chaque push : voir [docs/TESTING.md](docs/TESTING.md). Politique de sécurité : [SECURITY.md](SECURITY.md) ; contribution : [CONTRIBUTING.md](CONTRIBUTING.md).
+
 Depuis le dossier `engine` :
 
 ```powershell

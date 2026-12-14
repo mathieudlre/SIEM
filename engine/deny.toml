@@ -1,0 +1,61 @@
+# cargo-deny : contrôle de la chaîne d'approvisionnement des crates Rust.
+#   cargo deny check            (depuis engine/)
+# Vérifié en CI (.github/workflows/ci.yml). Voir docs/LICENCES.md.
+
+[graph]
+# Les binaires sont construits pour Linux (Docker) et développés sous Windows
+targets = [
+  "x86_64-unknown-linux-gnu",
+  "x86_64-pc-windows-msvc",
+]
+all-features = false
+
+# --- Avis de sécurité (base RustSec) -----------------------------------------
+[advisories]
+# Toute vulnérabilité, crate non maintenue ou version retirée fait échouer la CI,
+# sauf exception listée ici AVEC sa justification et une date de réexamen.
+unmaintained = "all"
+yanked = "deny"
+ignore = [
+  # chrono déclaré non maintenu. Utilisé partout (horodatages ECS, fenêtres de
+  # corrélation) et par nos dépendances : migration vers jiff suivie comme dette
+  # technique (docs/AUDIT.md, DEBT-06). Réexamen : 2027-03-01.
+  { id = "RUSTSEC-2026-0543", reason = "chrono non maintenu : migration planifiée, pas de vulnérabilité connue" },
+  # curve25519-dalek 4.1.3 (via async-nats -> nkeys) : le défaut ne touche que le
+  # backend AVX-512 compilé avec un compilateur NIGHTLY. Le projet est compilé en
+  # stable (rust-toolchain.toml). Retirer dès qu'async-nats tire une version corrigée.
+  # Réexamen : 2027-03-01.
+  { id = "RUSTSEC-2026-0620", reason = "backend AVX-512 nightly seulement ; compilation en stable" },
+]
+
+# --- Licences ----------------------------------------------------------------
+# Licences permissives compatibles avec la licence MIT du projet.
+# Aucune licence copyleft forte (GPL, AGPL, SSPL) n'est acceptée dans le binaire.
+[licenses]
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "Zlib",
+  "0BSD",
+  "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.9
+
+# --- Dépendances interdites ou en double -------------------------------------
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Les crates internes du workspace utilisent des chemins sans version
+allow-wildcard-paths = true
+
+# --- Provenance ----------------------------------------------------------------
+# Uniquement crates.io : pas de dépendance tirée d'un dépôt Git arbitraire.
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
