@@ -1,0 +1,15 @@
+# Fins de ligne : LF partout par défaut.
+# Les configs (Vector, NATS, Suricata...) et les scripts .sh sont montés dans
+# des conteneurs Linux, où un CRLF casse le parsing ou le shebang.
+* text=auto eol=lf
+
+# Scripts PowerShell : CRLF, la convention Windows
+*.ps1 text eol=crlf
+
+# Binaires : aucune conversion
+*.png   binary
+*.jpg   binary
+*.pcap  binary
+*.evtx  binary
+*.gz    binary
+*.zip   binary
