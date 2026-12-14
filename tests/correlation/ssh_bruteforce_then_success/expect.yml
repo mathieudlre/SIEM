@@ -1,0 +1,5 @@
+# 6 échecs SSH en 18 s puis un succès, même IP
+expect:
+  bruteforce_auth: 1
+  bruteforce_then_success: 1
+  port_scan_firewall: 0

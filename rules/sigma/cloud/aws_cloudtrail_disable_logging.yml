@@ -7,13 +7,14 @@ description: |
   d'origine (eventSource, eventName), comme dans les règles AWS de SigmaHQ :
   le pipeline de mapping les traduit en ECS.
 references:
-  - https://attack.mitre.org/techniques/T1562/008/
+  - https://attack.mitre.org/techniques/T1685/002/
   - https://docs.aws.amazon.com/awscloudtrail/latest/APIReference/API_StopLogging.html
 author: SIEM lab
 date: 2026-12-14
 tags:
-  - attack.defense-evasion
-  - attack.t1562.008
+  # ATT&CK v20 : ex-T1562.008 (Defense Evasion), devenu T1685.002 (Defense Impairment)
+  - attack.defense-impairment
+  - attack.t1685.002
 logsource:
   product: aws
   service: cloudtrail

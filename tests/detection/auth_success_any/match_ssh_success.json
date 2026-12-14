@@ -1,0 +1,1 @@
+{"@timestamp":"2026-12-14T10:00:00.000Z","host":{"os":{"type":"linux"},"name":"victim-linux"},"user":{"name":"alice"},"source":{"ip":"172.19.0.2"},"event":{"action":"ssh_login","outcome":"success","type":["start"],"kind":"event","dataset":"system.auth","category":["authentication"],"module":"system"}}

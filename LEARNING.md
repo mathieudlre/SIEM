@@ -113,6 +113,20 @@ Une règle simple regarde **un seul événement**. La corrélation regarde **plu
 Ce dépôt suit la spécification officielle des règles de corrélation Sigma :
 https://github.com/SigmaHQ/sigma-specification/blob/main/specification/sigma-correlation-rules-specification.md
 
+### Ce qu'on a appris en phase 4
+
+**Une corrélation est une petite base de données en mémoire.** Pour chaque couple (règle, entité), le moteur garde une fenêtre. Pour `event_count`, c'est la liste des instants. Pour `value_count`, c'est un compteur par valeur distincte : on obtient alors le nombre de valeurs distinctes sans tout reparcourir. Le test `value_count` le montre bien : 40 refus sur **le même port** ne forment pas un scan, alors que 20 refus sur **20 ports différents** en forment un.
+
+**Le temps de référence doit être celui de l'événement.** Si l'on utilisait l'heure de traitement, un moteur qui rattrape une heure de retard verrait tous les événements arriver « en même temps », et déclencherait n'importe quoi.
+
+**Il faut éviter la tempête.** Un bruteforce de 10 minutes franchit le seuil de 5 échecs des dizaines de fois. Après un déclenchement, le groupe se tait donc pendant une fenêtre. Ce n'est pas encore de la déduplication au sens strict (phase 5), mais c'est la première défense contre la fatigue d'alerte.
+
+**Les règles de base n'ont pas à alerter.** « Un échec de connexion » n'est pas une alerte : c'est un ingrédient. La convention Sigma `generate: false` le réduit au silence quand une corrélation l'utilise.
+
+**Un firewall ne doit toucher que ses propres règles.** En phase 3, le firewall du lab commençait par `flush ruleset` (« tout effacer »). Il effaçait ainsi les règles que Docker installe pour son DNS interne. La victime ne savait plus résoudre le nom `vector`, et ses logs s'entassaient en silence dans une file d'attente. Rien ne l'a signalé avant qu'un test de bout en bout exige que les échecs SSH soient **indexés**. Deux leçons en découlent : sur une machine partagée, on gère uniquement sa propre table ; et on surveille **l'absence** de logs, pas seulement les erreurs (c'est le rôle du dashboard de santé de la pipeline, en phase 5).
+
+**La mémoire d'un SIEM est une surface d'attaque.** Un attaquant qui envoie des événements depuis des millions d'adresses fictives crée des millions de groupes de corrélation. Le nombre de groupes est donc plafonné, et ce plafond est surveillé par une métrique.
+
 ## 5. MITRE ATT&CK
 
 ATT&CK est une **base de connaissances des comportements d'attaquants**, organisée en :
@@ -123,6 +137,33 @@ ATT&CK est une **base de connaissances des comportements d'attaquants**, organis
 Annoter chaque alerte avec sa tactique et sa technique permet de voir quelles phases d'une attaque on détecte, et lesquelles on ne voit pas : c'est la « carte ATT&CK » du dashboard.
 
 - https://attack.mitre.org/
+
+**ATT&CK évolue, et il faut suivre ses versions.** En version 20, MITRE a réorganisé l'ancienne tactique *Defense Evasion* :
+- elle s'appelle désormais *Stealth* (TA0005) ;
+- une nouvelle tactique, *Defense Impairment* (TA0112), accueille la désactivation des défenses ;
+- 149 techniques ont été révoquées et remplacées, par exemple T1562.008 → T1685.002.
+
+Des règles écrites de mémoire, ou plus anciennes, portaient donc des tags périmés. Deux protections en découlent :
+- le catalogue généré garde la table des révocations, et le moteur **traduit** les anciens tags ;
+- un test refuse les tags périmés dans les règles du dépôt.
+
+- Versions d'ATT&CK : https://attack.mitre.org/resources/versions/
+- Données STIX officielles : https://github.com/mitre-attack/attack-stix-data
+
+## 5 bis. Threat intel
+
+Un **indicateur de compromission** (IOC) est une observable connue comme malveillante : adresse IP, domaine, empreinte de fichier. La threat intel répond à la question « ai-je déjà vu ceci ailleurs, chez d'autres victimes ? ».
+
+Trois idées guident cette partie du moteur :
+
+1. **Le coût décide où l'on interroge.** Les IOC locaux et le cache sont vérifiés sur chaque événement : ils sont gratuits et ne font pas d'appel réseau. Les API externes ne sont interrogées que pour les alertes, car elles sont lentes et soumises à quotas (1 000 requêtes par jour sur l'offre gratuite d'AbuseIPDB).
+2. **La threat intel enrichit l'événement avant la détection.** Une règle Sigma ordinaire peut alors dire « connexion **réussie** depuis une IP malveillante ». Un échec depuis cette IP est banal ; un succès signifie que l'attaquant a des identifiants valides.
+3. **Ne rien divulguer.** Une adresse interne n'a aucun intérêt pour un service public, et elle révélerait la topologie du réseau. Seules les adresses publiques routables sont envoyées. Et une erreur (quota dépassé, HTTP 429) n'est **pas** un verdict « propre » : sinon une IP malveillante serait blanchie pour 6 heures.
+
+- AbuseIPDB : https://docs.abuseipdb.com/
+- AlienVault OTX : https://otx.alienvault.com/api
+- MISP : https://www.misp-project.org/
+- ECS, champs `threat.enrichments` : https://www.elastic.co/docs/reference/ecs/ecs-threat
 
 ## 6. SOAR
 

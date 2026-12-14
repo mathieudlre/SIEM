@@ -1,0 +1,27 @@
+title: Connexion sortante vers une adresse IP malveillante connue
+id: cc4fcb0f-5d65-4937-a3b6-f492eb2141f8
+status: experimental
+description: |
+  Une machine interne contacte une adresse connue comme malveillante : serveur
+  de commande et contrôle, de téléchargement de charge... Toute source réseau
+  convient (Sysmon 3, firewall, Suricata). L'événement annoté par le moteur
+  (siem.intel.matched_fields contient "destination.ip") reçoit un logsource
+  supplémentaire category: threat_intel (rules/mappings/logsources.yml), en plus
+  du sien : une règle transverse, indépendante du produit.
+references:
+  - https://attack.mitre.org/techniques/T1071/
+author: SIEM lab
+date: 2026-12-14
+tags:
+  - attack.command-and-control
+  - attack.t1071
+logsource:
+  category: threat_intel
+detection:
+  selection:
+    event.category: network
+    siem.intel.matched_fields: destination.ip
+  condition: selection
+falsepositives:
+  - Indicateur trop large (plage d'hébergeur partagé)
+level: high

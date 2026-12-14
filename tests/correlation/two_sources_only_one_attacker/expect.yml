@@ -1,0 +1,5 @@
+# bruteforce Windows depuis 203.0.113.77 ; 3 échecs puis succès depuis une autre IP
+# -> un bruteforce, mais PAS de séquence : le succès vient d'une autre entité
+expect:
+  bruteforce_auth: 1
+  bruteforce_then_success: 0

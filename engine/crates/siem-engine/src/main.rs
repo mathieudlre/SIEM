@@ -13,6 +13,7 @@
 
 mod config;
 mod opensearch;
+mod pipeline;
 mod telemetry;
 
 use anyhow::{Context, Result};
@@ -22,16 +23,13 @@ use futures::StreamExt;
 use metrics::{counter, gauge, histogram};
 use serde_json::Value;
 use siem_core::{Alert, EcsEvent};
-use siem_sigma::{Detector, DetectorConfig};
-use std::time::{Duration, Instant};
-use telemetry::{
-    ALERTS, DETECTION_DURATION, EVENT_LAG, EVENTS_INVALID, EVENTS_RECEIVED, OUTPUT_ERRORS,
-    RULES_LOADED,
-};
+use std::time::Duration;
+use telemetry::{ALERTS, EVENT_LAG, EVENTS_INVALID, EVENTS_RECEIVED, OUTPUT_ERRORS, RULES_LOADED};
 use tracing::{error, info, warn};
 
 use config::Config;
 use opensearch::OpenSearch;
+use pipeline::Pipeline;
 
 /// Délai avant de reproposer un lot dont les alertes n'ont pas pu être écrites.
 const RETRY_DELAY: Duration = Duration::from_secs(10);
@@ -52,13 +50,10 @@ async fn main() -> Result<()> {
     telemetry::init_metrics(cfg.metrics_addr)?;
     info!(version = env!("CARGO_PKG_VERSION"), metrics = %cfg.metrics_addr, "démarrage de siem-engine");
 
-    let detector = Detector::load(&DetectorConfig {
-        rules_dir: cfg.rules_dir.clone(),
-        pipeline_file: cfg.pipeline_file.clone(),
-        logsources_file: cfg.logsources_file.clone(),
-    })?;
-    gauge!(RULES_LOADED).set(detector.rule_count() as f64);
-    for (id, title) in detector.rules() {
+    let mut pipeline = Pipeline::load(&cfg)?;
+    gauge!(RULES_LOADED)
+        .set((pipeline.detector.rule_count() + pipeline.correlation_count()) as f64);
+    for (id, title) in pipeline.detector.rules() {
         info!(rule_id = id, "règle chargée : {title}");
     }
 
@@ -111,7 +106,7 @@ async fn main() -> Result<()> {
                 info!("arrêt demandé");
                 break;
             }
-            result = process_batch(&consumer, &js, &detector, &opensearch, &cfg) => {
+            result = process_batch(&consumer, &js, &mut pipeline, &opensearch, &cfg) => {
                 if let Err(e) = result {
                     error!("erreur de consommation : {e:#}");
                     tokio::time::sleep(Duration::from_secs(5)).await;
@@ -125,7 +120,7 @@ async fn main() -> Result<()> {
 async fn process_batch(
     consumer: &PullConsumer,
     js: &jetstream::Context,
-    detector: &Detector,
+    pipeline: &mut Pipeline,
     opensearch: &OpenSearch,
     cfg: &Config,
 ) -> Result<()> {
@@ -148,7 +143,7 @@ async fn process_batch(
             .unwrap_or_default();
 
         // Désérialisation : JSON générique (pour Sigma) puis vue typée (pour l'alerte)
-        let raw: Value = match serde_json::from_slice(&message.payload) {
+        let mut raw: Value = match serde_json::from_slice(&message.payload) {
             Ok(v) => v,
             Err(e) => {
                 counter!(EVENTS_INVALID).increment(1);
@@ -172,25 +167,23 @@ async fn process_batch(
             }
         }
 
-        let started = Instant::now();
-        let matches = detector.detect(&raw);
-        histogram!(DETECTION_DURATION).record(started.elapsed().as_secs_f64());
-
-        for m in &matches {
-            alerts.push(Alert::from_match(m, &event, &raw, &seq.to_string(), now));
-        }
+        // Threat intel, détection, corrélation (voir pipeline.rs)
+        alerts.extend(pipeline.analyze(&mut raw, seq, now));
         processed.push(message);
     }
+    pipeline.housekeeping();
     if processed.is_empty() {
         return Ok(());
     }
+    // ATT&CK, threat intel externe, score de risque
+    pipeline.enrich(&mut alerts).await;
 
     match deliver(&alerts, js, opensearch).await {
         Ok(()) => {
             for a in &alerts {
-                counter!(ALERTS, "rule_id" => a.rule.id.clone(), "rule" => a.rule.name.clone(), "level" => a.siem.level.as_str())
+                counter!(ALERTS, "rule_id" => a.rule.id.clone(), "rule" => a.rule.name.clone(), "level" => a.siem.level.as_str(), "ruleset" => a.rule.ruleset.clone())
                     .increment(1);
-                info!(alert_id = %a.event.id, rule = %a.rule.name, level = %a.siem.level, "{}", a.message);
+                info!(alert_id = %a.event.id, rule = %a.rule.name, level = %a.siem.level, risk = a.event.risk_score, "{}", a.message);
             }
             for m in &processed {
                 m.ack()

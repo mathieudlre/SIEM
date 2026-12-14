@@ -9,6 +9,9 @@ pub mod alert;
 pub mod event;
 pub mod level;
 
-pub use alert::{Alert, AttackRefs, RuleMatch};
+pub use alert::{
+    Alert, AttackRefs, CorrelationInfo, CorrelationMatch, Enrichment, Indicator, Matched,
+    RuleMatch, TechniqueRefs, Threat,
+};
 pub use event::EcsEvent;
 pub use level::Level;

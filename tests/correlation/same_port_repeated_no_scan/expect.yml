@@ -1,0 +1,3 @@
+# 40 refus sur le SEUL port 23 : beaucoup de paquets, une seule valeur distincte
+expect:
+  port_scan_firewall: 0

@@ -1,0 +1,3 @@
+# 30 ports distincts refusés en 10 s : une seule alerte (silence ensuite)
+expect:
+  port_scan_firewall: 1

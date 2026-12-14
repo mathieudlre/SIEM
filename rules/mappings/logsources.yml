@@ -8,6 +8,9 @@
 # valeurs ; un champ tableau ECS correspond s'il CONTIENT la valeur) et le
 # logsource attribué. Toutes les entrées vraies s'appliquent, DANS L'ORDRE :
 # une entrée plus bas peut remplacer une valeur posée plus haut.
+#   set   : complète le logsource PRINCIPAL de l'événement ;
+#   extra : ajoute un logsource SUPPLÉMENTAIRE (l'événement est aussi évalué
+#           sous celui-ci), pour les enrichissements transverses.
 logsources:
   # --------------------------------------------------------------- Linux
   - when: { host.os.type: linux }
@@ -45,6 +48,12 @@ logsources:
   - when: { event.code: "4104", event.module: windows }
     set: { category: ps_script }
 
+  # ------------------------------------------- Transverse : authentifications
+  # Catégorie propre au lab (pas dans la taxonomie Sigma) : toute source qui
+  # produit event.category = authentication, quel que soit le produit.
+  - when: { event.category: authentication }
+    set: { category: authentication }
+
   # ---------------------------------------------------------- Cloud / SaaS
   - when: { event.dataset: aws.cloudtrail }
     set: { product: aws, service: cloudtrail }
@@ -60,3 +69,9 @@ logsources:
     set: { product: suricata, service: eve }
   - when: { event.module: firewall }
     set: { product: firewall, service: nftables }
+
+  # ------------------------------------------ Threat intel (logsource supplémentaire)
+  # Événement annoté par le moteur (IP malveillante connue) : évalué AUSSI sous
+  # category: threat_intel, sans perdre son logsource principal.
+  - when: { siem.intel.status: match }
+    extra: { category: threat_intel }

@@ -10,6 +10,9 @@ publish.workspace = true
 [dependencies]
 siem-core.workspace = true
 siem-sigma.workspace = true
+siem-attack.workspace = true
+siem-correlate.workspace = true
+siem-intel.workspace = true
 tokio.workspace = true
 futures.workspace = true
 async-nats.workspace = true

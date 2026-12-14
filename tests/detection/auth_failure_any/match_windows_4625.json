@@ -1,0 +1,1 @@
+{"@timestamp":"2026-12-14T10:00:00.000Z","host":{"os":{"type":"windows"},"name":"DC01"},"source":{"ip":"203.0.113.77"},"user":{"name":"administrator"},"winlog":{"channel":"Security","event_id":4625},"event":{"action":"logon-failed","code":"4625","outcome":"failure","type":["start"],"module":"windows","dataset":"windows.security","category":["authentication"]}}

@@ -69,9 +69,6 @@ impl Detector {
                 }
                 warn!(path = %path.display(), "règle Sigma : {}", d.message);
             }
-            if !collection.correlations.is_empty() {
-                warn!(path = %path.display(), "règles de corrélation ignorées (prises en charge en phase 4)");
-            }
             for rule in &collection.rules {
                 let id = rule.id.clone().ok_or_else(|| SigmaError::MissingId {
                     path: path.clone(),
@@ -128,10 +125,20 @@ impl Detector {
 
     /// Évalue un événement ECS ; renvoie les règles déclenchées.
     pub fn detect(&self, event: &Value) -> Vec<RuleMatch> {
-        let logsource = self.mapper.logsource_for(event);
-        self.engine
-            .evaluate_with_logsource(&JsonEvent::borrow(event), &logsource)
-            .into_iter()
+        // Un événement peut relever de plusieurs logsources (principal + supplémentaires) :
+        // chaque règle n'est retenue qu'une fois.
+        let json = JsonEvent::borrow(event);
+        let mut seen = std::collections::HashSet::new();
+        self.mapper
+            .logsources_for(event)
+            .iter()
+            .flat_map(|ls| self.engine.evaluate_with_logsource(&json, ls))
+            .filter(|r| {
+                r.header
+                    .rule_id
+                    .as_ref()
+                    .is_some_and(|id| seen.insert(id.clone()))
+            })
             .filter_map(|result| {
                 let id = result.header.rule_id.clone()?;
                 let meta = self.rules.get(&id)?;

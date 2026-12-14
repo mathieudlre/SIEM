@@ -1,0 +1,30 @@
+title: Connexion réussie depuis une adresse IP malveillante connue
+id: 80cf12ac-0f4c-4610-87cf-c11ada5921b7
+status: experimental
+description: |
+  Authentification RÉUSSIE (SSH, Windows, Microsoft 365, console AWS) depuis
+  une adresse connue comme malveillante par la threat intel. Le moteur annote
+  l'événement AVANT les règles Sigma (IOC locaux + cache des verdicts AbuseIPDB,
+  OTX, MISP) : siem.intel.matched_fields contient "source.ip".
+  Un échec depuis la même IP serait banal ; un succès signifie que l'attaquant
+  dispose d'identifiants valides.
+references:
+  - https://attack.mitre.org/techniques/T1078/
+author: SIEM lab
+date: 2026-12-14
+tags:
+  - attack.initial-access
+  - attack.t1078
+logsource:
+  category: authentication
+detection:
+  selection:
+    event.category: authentication
+    event.outcome: success
+    siem.intel.matched_fields: source.ip
+  filter_auditd:
+    event.module: auditd
+  condition: selection and not filter_auditd
+falsepositives:
+  - Indicateur périmé (IP réattribuée, VPN partagé)
+level: high

@@ -1,0 +1,3 @@
+# 8 échecs depuis 8 IP différentes : agrégation PAR ENTITÉ, aucune IP ne dépasse le seuil
+expect:
+  bruteforce_auth: 0

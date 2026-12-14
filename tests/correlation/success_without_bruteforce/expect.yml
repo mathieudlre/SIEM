@@ -1,0 +1,4 @@
+# 2 échecs (faute de frappe) puis succès : pas de séquence
+expect:
+  bruteforce_auth: 0
+  bruteforce_then_success: 0

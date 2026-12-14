@@ -12,7 +12,7 @@ Un SIEM de homelab pour apprendre. La collecte, le stockage et la visualisation 
 | 1 | Collecte Linux (syslog, auth, auditd rejoué) → Vector → ECS → OpenSearch + NATS | ✅ |
 | 2 | Moteur Rust : NATS → Sigma (3 règles) → alertes OpenSearch + NATS, métriques Prometheus | ✅ |
 | 3 | Sources Windows (rejeu OTRF), CloudTrail, M365, nginx, firewall nftables, Suricata + 7 règles | ✅ |
-| 4 | Corrélation, ATT&CK, threat intel | ⏳ |
+| 4 | Corrélation avec état (seuils, valeurs distinctes, séquences), ATT&CK v20, threat intel, score de risque | ✅ |
 | 5 | Alerting Discord + dashboards | ⏳ |
 | 6 | SOAR : playbooks, modes, rollback | ⏳ |
 | 7 | Tests et durcissement | ⏳ |
@@ -292,6 +292,93 @@ Les règles sont montées en lecture seule dans le conteneur : pas besoin de rec
 
 Si une règle est invalide, n'a pas d'`id`, ou a le même `id` qu'une autre, **le moteur refuse de démarrer.** Une règle perdue sans bruit serait un angle mort. L'erreur se lit avec `docker compose logs siem-engine`.
 
+## Corrélation, ATT&CK et threat intel
+
+### Corrélation avec état (`siem-correlate`)
+
+Les règles de corrélation suivent la [spécification Sigma](https://github.com/SigmaHQ/sigma-specification/blob/main/specification/sigma-correlation-rules-specification.md) et sont rangées dans `rules/sigma/correlation/`. Leur **lecture** est confiée à `rsigma-parser`, qui gère ce format standard. Le **moteur à état**, lui, est écrit dans `siem-correlate` : c'est la partie maison.
+
+| Type | Ce qui est compté, par entité (`group-by`) | Règle du lab |
+|---|---|---|
+| `event_count` | Le nombre de déclenchements dans la fenêtre | `bruteforce_auth` : 5 échecs d'authentification en 5 min, par `source.ip`, toutes sources confondues |
+| `value_count` | Le nombre de valeurs **distinctes** d'un champ | `port_scan_firewall` : 20 ports distincts refusés en 1 min |
+| `temporal_ordered` | Des règles vues **dans l'ordre** | `bruteforce_then_success` : un bruteforce **puis** une connexion réussie, en 15 min |
+| `temporal` | Des règles vues dans n'importe quel ordre | (disponible) |
+
+Les choix de comportement :
+
+- **Le temps de référence est celui de l'événement** (`@timestamp`). Un rejeu ou un retard de traitement est donc corrélé correctement.
+- **Une règle de base reste muette** quand une corrélation la référence avec `generate: false` (la valeur par défaut). C'est le cas de `auth_failure_any`, `auth_success_any` et `firewall_connection_denied` : un échec isolé ne produit pas d'alerte.
+- **Une corrélation émet toujours son alerte**, même quand une autre la référence (chaînage). L'alerte « bruteforce » reste utile seule.
+- **Un groupe qui vient de se déclencher se tait pendant une fenêtre.** Une attaque qui dure 10 minutes donne deux alertes de bruteforce, et non une tous les 5 échecs.
+- **La mémoire est bornée** : au plus `CORRELATION_MAX_GROUPS` groupes (100 000 par défaut), et les fenêtres expirées sont purgées. On le surveille avec les métriques `siem_correlation_groups` et `siem_correlation_groups_dropped`.
+- **Limite connue : l'état est en mémoire.** Un redémarrage du moteur repart de zéro. Et si un lot est retraité après un échec d'écriture, ses événements peuvent être comptés deux fois. La phase 7 pourra persister l'état dans NATS KV.
+
+Les scénarios de test sont dans `tests/correlation/<scénario>/` : un fichier `events.json` et un fichier `expect.yml`. Ils incluent des cas négatifs : des échecs trop espacés dans le temps, des échecs venant de 8 IP différentes, et le même port refusé 40 fois.
+
+### MITRE ATT&CK (`siem-attack`)
+
+Chaque alerte reçoit les identifiants, les noms et les URL officiels de ses techniques, sous-techniques et tactiques (champs ECS `threat.*`). Ils viennent du catalogue `rules/attack/enterprise-attack.json` (**ATT&CK v20.1**). Pour régénérer ce catalogue depuis le bundle STIX de MITRE, depuis le dossier `engine` :
+
+```powershell
+cargo run -q --release -p siemctl -- attack-update --version 20.1
+```
+
+**ATT&CK v20 a réorganisé l'ancienne tactique Defense Evasion :**
+- TA0005 s'appelle désormais **Stealth** ;
+- la nouvelle tactique **TA0112, Defense Impairment**, regroupe la désactivation des défenses ;
+- 149 techniques ont été révoquées. Par exemple, `T1562.008` est devenue `T1685.002`.
+
+Le moteur **traduit automatiquement** les tags anciens des règles communautaires (SigmaHQ) : techniques révoquées et tactiques renommées. En revanche, les règles du dépôt doivent être à jour : un test le vérifie (`cargo test -p siem-attack`).
+
+**Le score de risque** (`event.risk_score`, de 0 à 100) se calcule en partant d'une base qui dépend du niveau de la règle, puis en ajoutant des bonus :
+
+| Facteur | Bonus |
+|---|---|
+| Une IP de l'alerte est connue comme malveillante | +15 |
+| L'alerte vient d'une corrélation | +10 |
+| L'alerte touche un actif critique | +10 |
+
+Le total est plafonné à 100. Le modèle et la liste des actifs critiques se règlent dans `rules/attack/risk.yml`. Chaque alerte explique son score dans `siem.risk_factors`.
+
+### Threat intel (`siem-intel`)
+
+| Source | Utilisation | Configuration |
+|---|---|---|
+| IOC locaux | Sur **chaque événement**, avant les règles Sigma (sans réseau) | `rules/intel/local_iocs.yml` (adresses ou plages CIDR) |
+| AbuseIPDB | Sur les **alertes**, avec un quota de 1 000 requêtes par jour réparti par heure | `ABUSEIPDB_API_KEY` dans `.env` ([clé gratuite](https://www.abuseipdb.com/register)) |
+| AlienVault OTX | Sur les **alertes** | `OTX_API_KEY` ([clé gratuite](https://otx.alienvault.com/)) |
+| MISP | Sur les **alertes** (une instance MISP existante) | `MISP_URL`, `MISP_API_KEY` |
+
+Un fournisseur dont la clé est vide est désactivé. Le lab fonctionne entièrement avec les seuls IOC locaux.
+
+Les verdicts des fournisseurs externes sont mis en **cache** : 24 h pour une IP malveillante, 6 h pour une IP propre. Ce cache alimente aussi la détection des événements suivants. **Aucune adresse privée, de documentation ou de bouclage n'est jamais envoyée à un tiers.**
+
+Un événement dont une IP est connue reçoit les champs `siem.intel.matched_fields` et, en plus de son logsource habituel, le logsource `category: threat_intel`. Deux règles s'en servent : « connexion **réussie** depuis une IP malveillante » et « connexion sortante vers une IP malveillante ».
+
+**Vérification de bout en bout :** `./scripts/check_phase4.ps1`. Le script lance un vrai bruteforce SSH (hydra) qui trouve le mot de passe, un vrai scan de ports, et rejoue les échantillons Windows, AWS et M365.
+
+## Ajouter une corrélation
+
+1. **Vérifier que les règles d'entrée existent** et qu'elles portent un `name:`. Le plus simple est une règle de base `level: informational`, comme celles de `rules/sigma/generic/`.
+2. **Écrire la corrélation** dans `rules/sigma/correlation/<nom>.yml`, avec :
+   - un bloc `correlation:` qui précise `type`, `rules`, `group-by`, `timespan` et `condition` (le seuil, plus `field` pour `value_count`) ;
+   - un `id`, un `level` et des tags ATT&CK.
+
+   Le moteur **refuse de démarrer** si la corrélation référence une règle inconnue ou utilise un type qu'il ne sait pas évaluer (`value_sum`, `aliases`…).
+3. **Ajouter au moins un scénario positif et un scénario négatif** dans `tests/correlation/<scénario>/` : un fichier `events.json` (des événements ECS horodatés) et un fichier `expect.yml` (le nombre d'alertes attendu par corrélation).
+4. **Valider, puis recharger le moteur.** Depuis le dossier `engine` :
+
+```powershell
+cargo test -p siem-correlate
+```
+
+Puis, depuis la racine du dépôt :
+
+```powershell
+docker compose restart siem-engine
+```
+
 ## Ajouter un playbook
 
 Cette procédure sera rédigée à la phase 6.
@@ -314,6 +401,10 @@ Cette procédure sera rédigée à la phase 6.
 | `vector` ne démarre pas : `service "siem-init" didn't complete successfully` | L'initialisation a échoué | `docker compose logs siem-init`, puis relancer `docker compose run --rm siem-init` (sans risque, il est idempotent) |
 | `auditctl : Operation not permitted` dans un conteneur | Restriction du noyau (namespace PID initial) sous Docker Desktop | Normal : auditd est rejoué (voir « Le lab »). Utiliser une vraie VM pour un auditd réel |
 | Un champ est de type `keyword` au lieu de `ip` ou `date` | L'index existait avant la mise à jour du template | Le template ne s'applique qu'aux nouveaux index : attendre l'index du lendemain, ou supprimer l'index du jour (données de lab) |
+| Les logs de la victime n'arrivent plus ; `/var/log/syslog` de la victime contient `cannot resolve hostname 'vector'` | Le DNS interne de Docker (127.0.0.11) repose sur des règles netfilter dans l'espace réseau du conteneur. Un `flush ruleset` les efface | Le firewall du lab ne touche que **sa** table (`lab_fw`). Si les règles de Docker ont été effacées : `docker compose up -d --force-recreate victim-linux victim-web lab-firewall suricata` |
+| Un tag ATT&CK de règle est signalé « révoquée » ou « renommée » dans les logs du moteur | La règle a été écrite pour une version antérieure d'ATT&CK | Le moteur traduit le tag automatiquement. Pour une règle du dépôt, mettre le tag à jour (`cargo test -p siem-attack` liste ceux à corriger) |
+| Une corrélation ne se déclenche jamais | Un champ `group-by` est absent des événements, ou les règles d'entrée sont mal nommées | Écrire un scénario dans `tests/correlation/`, puis `cargo test -p siem-correlate` |
+| Les fournisseurs de threat intel ne sont pas interrogés | La clé est vide, le quota est atteint, ou l'IP est privée ou de documentation (jamais envoyée) | Lire les logs `enrichissements chargés` au démarrage et les métriques `siem_intel_*` |
 | `siem-engine` redémarre en boucle | Règle invalide, sans `id` ou en double, ou secret manquant | `docker compose logs siem-engine` : l'erreur nomme le fichier en cause |
 | Une règle ne se déclenche jamais | Logsource non calculé, ou champ non mappé vers ECS | Ajouter un `tests/detection/<règle>/match_*.json` qui reproduit l'événement réel, puis `cargo test -p siem-sigma` ; vérifier `logsources.yml` et `ecs.yml` |
 | `cargo` : `can't find crate for std` ou `cargo.exe … not applicable` | Toolchain Rust incomplète (installation interrompue) | `rustup toolchain uninstall stable`, puis `rustup toolchain install stable` |

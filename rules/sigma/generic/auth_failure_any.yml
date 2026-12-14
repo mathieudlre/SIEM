@@ -1,0 +1,31 @@
+title: Échec d'authentification (toutes sources)
+id: af77814d-d2b8-447a-a0e5-864ab4050b9f
+name: auth_failure_any
+status: experimental
+description: |
+  Règle de BASE, sans alerte propre : elle alimente les corrélations de
+  bruteforce (référencée avec generate: false). Grâce à ECS, une seule règle
+  couvre sshd, Windows (4625), Microsoft 365 et la console AWS.
+  Exclusions, pour compter UNE fois chaque tentative :
+  - auditd : écho PAM des échecs déjà vus dans le journal de sshd ;
+  - ssh_invalid_user : sshd écrit "Invalid user" PUIS "Failed password" pour
+    la même tentative sur un compte inexistant.
+author: SIEM lab
+date: 2026-12-14
+tags:
+  - attack.credential-access
+  - attack.t1110
+logsource:
+  category: authentication
+detection:
+  selection:
+    event.category: authentication
+    event.outcome: failure
+  filter_auditd:
+    event.module: auditd
+  filter_duplicate_ssh:
+    event.action: ssh_invalid_user
+  condition: selection and not 1 of filter_*
+falsepositives:
+  - Fautes de frappe (d'où le seuil de la corrélation)
+level: informational

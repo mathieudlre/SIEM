@@ -1,0 +1,30 @@
+title: Bruteforce d'authentification (échecs répétés depuis une même source)
+id: 16a133d2-dbfa-4fbf-bed4-6822d1da1862
+name: bruteforce_auth
+status: experimental
+description: |
+  Au moins 5 échecs d'authentification depuis la même adresse IP en 5 minutes,
+  toutes sources confondues (SSH, Windows, Microsoft 365, AWS). Les échecs
+  individuels ne produisent pas d'alerte (generate: false, valeur par défaut).
+  Seuil et fenêtre à adapter à l'environnement : 5/5 min convient au lab, une
+  production retient souvent 10 à 20 échecs.
+references:
+  - https://attack.mitre.org/techniques/T1110/
+  - https://github.com/SigmaHQ/sigma-specification/blob/main/specification/sigma-correlation-rules-specification.md
+author: SIEM lab
+date: 2026-12-14
+tags:
+  - attack.credential-access
+  - attack.t1110
+correlation:
+  type: event_count
+  rules:
+    - auth_failure_any
+  group-by:
+    - source.ip
+  timespan: 5m
+  condition:
+    gte: 5
+falsepositives:
+  - Service mal configuré qui réessaie avec un mot de passe périmé
+level: medium

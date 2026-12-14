@@ -2,7 +2,14 @@
 # Règles du firewall de victim-linux (trafic entrant uniquement).
 # "log group 1" envoie le paquet à ulogd2 (NFLOG) ; le préfixe devient
 # rule.name / event.action dans le SIEM (collectors/vector/conf.d/network.yaml).
-flush ruleset
+#
+# SURTOUT PAS de "flush ruleset" : il effacerait aussi les règles que Docker
+# installe dans cet espace réseau (redirection du DNS interne 127.0.0.11),
+# et la victime ne pourrait plus résoudre "vector" (logs bloqués en file).
+# Idiome idempotent : créer la table si absente, la supprimer, la recréer.
+# Seule NOTRE table est touchée.
+table inet lab_fw
+delete table inet lab_fw
 
 table inet lab_fw {
     # IP bloquées : vide au départ, alimenté par le SOAR (phase 6)

@@ -24,8 +24,29 @@ pub struct Config {
     pub rules_dir: PathBuf,
     pub pipeline_file: PathBuf,
     pub logsources_file: PathBuf,
+    pub attack_catalog: PathBuf,
+    pub risk_model: PathBuf,
+    pub local_iocs: PathBuf,
+    pub correlation_max_groups: usize,
+    pub intel: IntelConfig,
     pub metrics_addr: SocketAddr,
     pub log_json: bool,
+}
+
+/// Fournisseurs de threat intel : chacun est désactivé si sa clé est vide.
+#[derive(Debug, Clone)]
+pub struct IntelConfig {
+    pub abuseipdb_key: Option<String>,
+    pub abuseipdb_min_score: u64,
+    /// Offre gratuite d'AbuseIPDB : 1 000 requêtes par jour
+    pub abuseipdb_daily_quota: u32,
+    pub otx_key: Option<String>,
+    pub otx_min_pulses: u64,
+    pub misp_url: Option<String>,
+    pub misp_key: Option<String>,
+    pub misp_tls_insecure: bool,
+    pub positive_ttl: Duration,
+    pub negative_ttl: Duration,
 }
 
 impl Config {
@@ -46,6 +67,24 @@ impl Config {
             rules_dir: rules_root.join("sigma"),
             pipeline_file: rules_root.join("mappings/ecs.yml"),
             logsources_file: rules_root.join("mappings/logsources.yml"),
+            attack_catalog: rules_root.join("attack/enterprise-attack.json"),
+            risk_model: rules_root.join("attack/risk.yml"),
+            local_iocs: rules_root.join("intel/local_iocs.yml"),
+            correlation_max_groups: parse("CORRELATION_MAX_GROUPS", 100_000)?,
+            intel: IntelConfig {
+                abuseipdb_key: optional_secret("ABUSEIPDB_API_KEY")?,
+                abuseipdb_min_score: parse("ABUSEIPDB_MIN_SCORE", 50)?,
+                abuseipdb_daily_quota: parse("ABUSEIPDB_DAILY_QUOTA", 1000)?,
+                otx_key: optional_secret("OTX_API_KEY")?,
+                otx_min_pulses: parse("OTX_MIN_PULSES", 1)?,
+                misp_url: std::env::var("MISP_URL")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty()),
+                misp_key: optional_secret("MISP_API_KEY")?,
+                misp_tls_insecure: parse("MISP_TLS_INSECURE", true)?,
+                positive_ttl: Duration::from_secs(3600 * parse("INTEL_POSITIVE_TTL_HOURS", 24)?),
+                negative_ttl: Duration::from_secs(3600 * parse("INTEL_NEGATIVE_TTL_HOURS", 6)?),
+            },
             metrics_addr: parse("METRICS_ADDR", "0.0.0.0:9100".parse::<SocketAddr>()?)?,
             log_json: var_or("LOG_FORMAT", "json") == "json",
         })
@@ -77,4 +116,20 @@ fn secret(name: &str) -> Result<String> {
         Ok(v) if !v.is_empty() => Ok(v),
         _ => bail!("secret manquant : définir {name} ou {name}_FILE"),
     }
+}
+
+/// Secret facultatif : absent ou vide = fonctionnalité désactivée.
+fn optional_secret(name: &str) -> Result<Option<String>> {
+    if let Ok(path) = std::env::var(format!("{name}_FILE")) {
+        // Un secret Docker non renseigné dans .env donne un fichier vide
+        return match std::fs::read_to_string(&path) {
+            Ok(v) => Ok(Some(v.trim().to_owned()).filter(|s| !s.is_empty())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e).with_context(|| format!("lecture du secret {path}")),
+        };
+    }
+    Ok(std::env::var(name)
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty()))
 }

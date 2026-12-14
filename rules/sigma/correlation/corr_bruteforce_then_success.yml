@@ -1,0 +1,29 @@
+title: Connexion réussie après un bruteforce (compte probablement compromis)
+id: 1339f97e-c78f-4dc3-a3c4-dc7795912826
+name: bruteforce_then_success
+status: experimental
+description: |
+  Séquence ORDONNÉE, depuis la même adresse IP en moins de 15 minutes :
+  un bruteforce détecté (corrélation bruteforce_auth), PUIS une authentification
+  réussie. L'attaquant a probablement trouvé le mot de passe : c'est le passage
+  de la tentative à l'accès. Chaînage : cette corrélation en référence une autre.
+references:
+  - https://attack.mitre.org/techniques/T1110/
+  - https://attack.mitre.org/techniques/T1078/
+author: SIEM lab
+date: 2026-12-14
+tags:
+  - attack.credential-access
+  - attack.t1110
+  - attack.t1078
+correlation:
+  type: temporal_ordered
+  rules:
+    - bruteforce_auth
+    - auth_success_any
+  group-by:
+    - source.ip
+  timespan: 15m
+falsepositives:
+  - Utilisateur légitime qui retrouve son mot de passe après plusieurs essais
+level: high

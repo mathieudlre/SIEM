@@ -1,0 +1,1 @@
+{"@timestamp":"2026-12-14T10:00:00.000Z","host":{"os":{"type":"linux"},"name":"victim-linux"},"source":{"ip":"203.0.113.77"},"destination":{"ip":"172.19.0.3","port":22},"network":{"transport":"tcp"},"event":{"action":"block","outcome":"failure","type":["connection","denied"],"kind":"event","dataset":"firewall.nftables","category":["network"],"module":"firewall"}}

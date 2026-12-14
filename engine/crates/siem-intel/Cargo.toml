@@ -1,0 +1,29 @@
+[package]
+name = "siem-intel"
+description = "Threat intel : IOC locaux, AbuseIPDB, AlienVault OTX, MISP ; cache à durée de vie et quotas"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+siem-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde-saphyr.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+metrics.workspace = true
+ipnet = "2.12.3"
+moka = { version = "0.12.16", features = ["sync"] }
+governor = "0.10.4"
+
+[dev-dependencies]
+wiremock = "0.6.5"
+chrono.workspace = true
+
+[lints]
+workspace = true

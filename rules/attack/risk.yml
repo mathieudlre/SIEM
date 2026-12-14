@@ -1,0 +1,27 @@
+# Modèle de score de risque des alertes (0-100, ECS event.risk_score).
+# Score = base selon le niveau de la règle + bonus, plafonné à 100.
+# Chaque bonus appliqué est expliqué dans siem.risk_factors de l'alerte.
+levels:
+  informational: 10
+  low: 25
+  medium: 50
+  high: 75
+  critical: 90
+
+bonus:
+  # Une IP de l'alerte est connue comme malveillante (threat intel)
+  threat_intel: 15
+  # Alerte de corrélation : plusieurs événements concordants, preuve plus solide
+  correlation: 10
+  # L'alerte touche un actif critique (liste ci-dessous)
+  critical_asset: 10
+
+# Actifs critiques du lab : comparaison insensible à la casse
+critical_assets:
+  hosts:
+    - DC01.lab.local
+    - victim-linux
+  users:
+    - administrator
+    - root
+    - admin

@@ -1,0 +1,29 @@
+title: Scan de ports (nombreux ports distincts refusés pour une même source)
+id: 179263d3-1e0e-42fd-8b00-b1e5fbe5a7dc
+name: port_scan_firewall
+status: experimental
+description: |
+  Au moins 20 ports de destination DISTINCTS refusés par le firewall pour une
+  même source en 1 minute. On compte des valeurs distinctes (value_count) et non
+  des paquets : 500 tentatives sur le seul port 23 sont du bruteforce ou du bruit,
+  pas un scan. Complète la règle Suricata (vue réseau) par la vue firewall.
+references:
+  - https://attack.mitre.org/techniques/T1046/
+author: SIEM lab
+date: 2026-12-14
+tags:
+  - attack.discovery
+  - attack.t1046
+correlation:
+  type: value_count
+  rules:
+    - firewall_connection_denied
+  group-by:
+    - source.ip
+  timespan: 1m
+  condition:
+    gte: 20
+    field: destination.port
+falsepositives:
+  - Scanner de vulnérabilités autorisé
+level: medium

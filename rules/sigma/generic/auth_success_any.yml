@@ -1,0 +1,24 @@
+title: Authentification réussie (toutes sources)
+id: 13045359-d60b-496b-878e-67b26dcf90b0
+name: auth_success_any
+status: experimental
+description: |
+  Règle de BASE, sans alerte propre : seule, une connexion réussie n'a rien de
+  suspect. Elle sert à la séquence « bruteforce PUIS connexion réussie » et à la
+  règle de threat intel « connexion depuis une IP malveillante ».
+author: SIEM lab
+date: 2026-12-14
+tags:
+  - attack.t1078
+logsource:
+  category: authentication
+detection:
+  selection:
+    event.category: authentication
+    event.outcome: success
+  filter_auditd:
+    event.module: auditd
+  condition: selection and not filter_auditd
+falsepositives:
+  - Toutes les connexions légitimes (règle de base, pas d'alerte seule)
+level: informational

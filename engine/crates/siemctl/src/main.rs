@@ -2,10 +2,12 @@
 //!
 //!   siemctl replay --source windows datasets/windows/*.json
 //!   siemctl replay --source cloudtrail tests/samples/cloudtrail/stop_logging.json
+//!   siemctl attack-update --version 20.1
 //!
 //! Le mot de passe de l'entrée de rejeu est lu dans REPLAY_PASSWORD, ou à
 //! défaut dans le fichier .env du dépôt (clé REPLAY_PASSWORD).
 
+mod attack_update;
 mod replay;
 
 use anyhow::{Context, Result, bail};
@@ -43,6 +45,14 @@ enum Command {
         /// Débit maximal en événements par seconde (0 = sans limite).
         #[arg(long, default_value_t = 500)]
         rate: u32,
+    },
+    /// Régénère le catalogue ATT&CK compact depuis le bundle STIX officiel de MITRE.
+    AttackUpdate {
+        /// Version d'ATT&CK Enterprise (voir https://attack.mitre.org/resources/versions/).
+        #[arg(long, default_value = "20.1")]
+        version: String,
+        #[arg(long, default_value = "../rules/attack/enterprise-attack.json")]
+        output: PathBuf,
     },
 }
 
@@ -102,6 +112,7 @@ async fn main() -> Result<()> {
             }
             println!("total : {total}");
         }
+        Command::AttackUpdate { version, output } => attack_update::run(&version, &output).await?,
     }
     Ok(())
 }

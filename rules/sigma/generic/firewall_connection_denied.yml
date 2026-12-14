@@ -1,0 +1,24 @@
+title: Connexion refusée par le firewall
+id: 5d968166-47d4-41d5-95fa-d512d50a3377
+name: firewall_connection_denied
+status: experimental
+description: |
+  Règle de BASE, sans alerte propre : un paquet refusé isolé est banal (bruit
+  d'Internet). Elle alimente la corrélation de scan de ports, qui compte les
+  ports DISTINCTS refusés pour une même source.
+author: SIEM lab
+date: 2026-12-14
+tags:
+  - attack.t1046
+logsource:
+  product: firewall
+  service: nftables
+detection:
+  selection:
+    event.action:
+      - drop
+      - block
+  condition: selection
+falsepositives:
+  - Trafic parasite d'Internet, erreurs de configuration
+level: informational

@@ -1,0 +1,4 @@
+# 6 échecs espacés de 2 min : jamais 5 dans une fenêtre de 5 min
+expect:
+  bruteforce_auth: 0
+  bruteforce_then_success: 0

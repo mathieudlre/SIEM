@@ -42,6 +42,9 @@ fn rule_files(dir: &Path, out: &mut Vec<PathBuf>) {
 #[derive(Deserialize)]
 struct RuleHeader {
     id: String,
+    /// Présent sur une règle de corrélation : testée par les scénarios de
+    /// siem-correlate (tests/correlation/), pas événement par événement.
+    correlation: Option<serde_json::Value>,
 }
 
 #[test]
@@ -59,6 +62,9 @@ fn every_rule_matches_its_positive_cases_and_only_those() {
         let header: RuleHeader =
             serde_saphyr::from_str(&std::fs::read_to_string(&rule_path).unwrap())
                 .expect("id de règle");
+        if header.correlation.is_some() {
+            continue;
+        }
         let dir = root.join("tests/detection").join(&stem);
         assert!(
             dir.is_dir(),

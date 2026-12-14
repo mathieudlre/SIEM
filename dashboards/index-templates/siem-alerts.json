@@ -27,6 +27,7 @@
             "module":   { "type": "keyword" },
             "dataset":  { "type": "keyword" },
             "severity": { "type": "long" },
+            "risk_score": { "type": "float" },
             "created":  { "type": "date" }
           }
         },
@@ -43,13 +44,25 @@
         "threat": {
           "properties": {
             "framework": { "type": "keyword" },
-            "technique": { "properties": { "id": { "type": "keyword" }, "name": { "type": "keyword" } } },
-            "tactic":    { "properties": { "id": { "type": "keyword" }, "name": { "type": "keyword" } } }
+            "technique": {
+              "properties": {
+                "id": { "type": "keyword" }, "name": { "type": "keyword" }, "reference": { "type": "keyword" },
+                "subtechnique": { "properties": { "id": { "type": "keyword" }, "name": { "type": "keyword" }, "reference": { "type": "keyword" } } }
+              }
+            },
+            "tactic": { "properties": { "id": { "type": "keyword" }, "name": { "type": "keyword" }, "reference": { "type": "keyword" } } },
+            "enrichments": {
+              "properties": {
+                "indicator": { "properties": { "ip": { "type": "ip" }, "type": { "type": "keyword" }, "provider": { "type": "keyword" }, "confidence": { "type": "keyword" }, "description": { "type": "text" }, "reference": { "type": "keyword" } } },
+                "matched": { "properties": { "field": { "type": "keyword" }, "atomic": { "type": "keyword" } } }
+              }
+            }
           }
         },
         "host":    { "properties": { "name": { "type": "keyword" }, "os": { "properties": { "type": { "type": "keyword" } } } } },
         "user":    { "properties": { "name": { "type": "keyword" }, "id": { "type": "keyword" }, "target": { "properties": { "name": { "type": "keyword" } } } } },
-        "source":  { "properties": { "ip": { "type": "ip" }, "port": { "type": "long" } } },
+        "source":      { "properties": { "ip": { "type": "ip" }, "port": { "type": "long" } } },
+        "destination": { "properties": { "ip": { "type": "ip" }, "port": { "type": "long" } } },
         "process": {
           "properties": {
             "pid":          { "type": "long" },
@@ -62,6 +75,18 @@
           "properties": {
             "level":              { "type": "keyword" },
             "matched_selections": { "type": "keyword" },
+            "risk_factors":       { "type": "keyword" },
+            "correlation": {
+              "properties": {
+                "type":       { "type": "keyword" },
+                "group":      { "type": "object", "dynamic": true },
+                "value":      { "type": "long" },
+                "timespan":   { "type": "keyword" },
+                "first_seen": { "type": "date" },
+                "last_seen":  { "type": "date" },
+                "rules":      { "type": "keyword" }
+              }
+            },
             "source_event_id":    { "type": "keyword" },
             "source_event":       { "type": "object", "enabled": false }
           }

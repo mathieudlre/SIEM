@@ -8,14 +8,15 @@ description: |
   de commande. Rare en usage interactif légitime.
 references:
   - https://attack.mitre.org/techniques/T1059/001/
-  - https://attack.mitre.org/techniques/T1027/
+  - https://attack.mitre.org/techniques/T1027/010/
 author: SIEM lab
 date: 2026-12-14
 tags:
   - attack.execution
   - attack.t1059.001
-  - attack.defense-evasion
-  - attack.t1027
+  # ATT&CK v20 : la tactique Defense Evasion s'appelle désormais Stealth (TA0005)
+  - attack.stealth
+  - attack.t1027.010
 logsource:
   product: windows
   category: process_creation

@@ -16,11 +16,14 @@ publish = false
 [workspace.dependencies]
 siem-core  = { path = "crates/siem-core" }
 siem-sigma = { path = "crates/siem-sigma" }
+siem-attack = { path = "crates/siem-attack" }
+siem-correlate = { path = "crates/siem-correlate" }
+siem-intel = { path = "crates/siem-intel" }
 
 tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "signal", "time"] }
 futures = "0.3.34"
 async-nats = "0.53.0"
-reqwest = { version = "0.13.5", features = ["json"] }
+reqwest = { version = "0.13.5", features = ["json", "query"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 serde-saphyr = "3.1.0"
