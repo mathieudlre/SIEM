@@ -1,0 +1,116 @@
+# Alertes d'exploitation du SIEM (lot 2) : la plateforme elle-même, pas les attaques.
+# Évaluées par Prometheus, lues et notifiées par siem-notify (Discord, email, journal).
+# Tests : siem.test.yml (promtool test rules), lancés en CI. Seuls les fichiers
+# *.rules.yml sont chargés par Prometheus (pas les tests).
+#
+# severity : warning (à regarder dans la journée) | critical (la détection est
+# aveugle ou des événements sont en train de se perdre).
+groups:
+  - name: siem-plateforme
+    rules:
+      - alert: SiemServiceInjoignable
+        expr: up == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} ne répond plus à Prometheus"
+          description: "La cible {{ $labels.instance }} est injoignable depuis 2 minutes : service arrêté ou en boucle de redémarrage (docker compose ps, docker compose logs {{ $labels.job }})."
+
+      - alert: SiemMoteurNeTraiteRien
+        expr: >
+          sum(increase(vector_component_sent_events_total{component_id="nats_events"}[15m])) > 0
+          and sum(increase(siem_events_received_total[15m])) == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Vector publie des événements, le moteur n'en traite aucun"
+          description: "Depuis 15 minutes, des événements arrivent dans NATS mais siem-engine n'en consomme plus : la détection est aveugle. Voir docker compose logs siem-engine."
+
+      - alert: SiemStreamEventsPresquePlein
+        expr: siem_events_stream_bytes / siem_events_stream_max_bytes > 0.8
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Stream EVENTS rempli à {{ $value | humanizePercentage }}"
+          description: "Au plafond (EVENTS_STREAM_MAX_BYTES), NATS supprime les événements les plus anciens, analysés ou non. Le moteur prend du retard ou est arrêté."
+
+      - alert: SiemStreamEventsPlein
+        expr: siem_events_stream_bytes / siem_events_stream_max_bytes > 0.95
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Stream EVENTS plein ({{ $value | humanizePercentage }}) : des événements sont supprimés sans analyse"
+          description: "Les événements les plus anciens sont supprimés par NATS (discard old) avant d'avoir été analysés. Ils restent recherchables dans OpenSearch, mais n'ont jamais été détectés."
+
+      - alert: SiemRetardDeTraitement
+        expr: siem_consumer_pending > 10000
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} événements en attente pour le moteur"
+          description: "Le moteur ne suit plus le débit depuis 10 minutes : la détection est retardée."
+
+      - alert: SiemLatenceDeDetection
+        expr: histogram_quantile(0.95, sum by (le) (rate(siem_event_lag_seconds_bucket[5m]))) > 120
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Latence de détection p95 : {{ $value | humanizeDuration }}"
+          description: "95 % des événements sont analysés plus de 2 minutes après leur horodatage."
+
+      - alert: SiemEcritureDesAlertesEnEchec
+        expr: sum by (output) (increase(siem_output_errors_total[10m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Écriture des alertes impossible vers {{ $labels.output }}"
+          description: "Les lots concernés sont renvoyés dans NATS et retraités ; si l'erreur persiste, le stream se remplit. Voir docker compose logs siem-engine."
+
+      - alert: SiemCorrelationSaturee
+        expr: delta(siem_correlation_groups_dropped[15m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Corrélation saturée : des groupes ont été abandonnés"
+          description: "CORRELATION_MAX_GROUPS est atteint (trop d'entités distinctes, ou entités forgées par un attaquant) : des corrélations peuvent être manquées."
+
+      - alert: SiemCapteurReseauMuet
+        expr: sum(increase(vector_component_received_events_total{component_id="suricata_eve"}[15m])) == 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Suricata n'envoie plus rien depuis 30 minutes"
+          description: "Suricata écrit en continu (flux, statistiques) : un silence signale un capteur arrêté ou un journal EVE qui n'est plus lu."
+
+      - alert: SiemRejeuEcarte
+        expr: >
+          sum(increase(vector_component_discarded_events_total{component_id="replay_throttle"}[10m])) > 0
+          or sum(increase(vector_component_sent_events_total{component_id="replay_oversized"}[10m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Entrée de rejeu : des événements ont été écartés"
+          description: "Débit supérieur à 2 000 événements/s, ou événements de plus de 256 Kio (témoins « oversized » dans siem-events-unknown-*). Rejeu trop rapide, ou injection depuis le réseau du lab."
+
+      - alert: SiemNotificationsEnEchec
+        expr: sum by (channel) (increase(siem_notify_failed_total[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Notifications {{ $labels.channel }} en échec"
+          description: "Les alertes restent dans OpenSearch, mais ne sont plus envoyées par {{ $labels.channel }} (webhook supprimé, SMTP injoignable)."
+
+      - alert: SiemActionDeReponseEnEchec
+        expr: sum by (playbook) (increase(siem_soar_actions_total{status=~"failed|rollback_failed"}[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Action de réponse en échec ({{ $labels.playbook }})"
+          description: "Une action SOAR ou son retour arrière a échoué : vérifier l'état réel de l'hôte (http://localhost:9102)."

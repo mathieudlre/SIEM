@@ -13,12 +13,14 @@
 | Normalisation | `collectors/vector/tests/` | `./scripts/test_vector.ps1` | Job `vector` (`test` + `validate`) |
 | Dépendances Rust | `engine/deny.toml` | `cargo deny check` (depuis `engine/`) | Job `dependencies` |
 | Compose | `docker-compose.yml` | `docker compose --env-file .env.example config --quiet` | Job `compose` |
+| Alertes d'exploitation | `config/prometheus/rules/siem.rules.yml`, `siem.test.yml` | Voir [DEPLOYMENT.md §4](DEPLOYMENT.md#4-alertes-dexploitation) | Job `prometheus` (`check config` + `test rules`) |
 | Secrets | Historique Git complet | Voir ci-dessous | Job `secrets` |
 | Images | `engine/Dockerfile`, `config/init/Dockerfile` | Voir ci-dessous | Job `images` (matrice) |
+| Sauvegardes | `scripts/check_backup.ps1` | Stack démarrée | **Non** (exige la stack) |
 | Bout en bout | `scripts/check_phase0.ps1` à `check_phase7.ps1` | Stack démarrée | **Non** (exige la stack complète, voir limites) |
 | Simulation d'attaques | `scripts/simulate_attacks.sh` | `bash scripts/simulate_attacks.sh` | **Non** |
 
-État au lot 1 : **92 tests Rust**, 57 cas de détection, 7 scénarios de corrélation, 5 fichiers de tests Vector.
+État au lot 2 : **100 tests Rust**, 57 cas de détection, 7 scénarios de corrélation, 5 fichiers de tests Vector, 12 alertes d'exploitation testées par promtool.
 
 ## Commandes locales équivalentes à la CI
 

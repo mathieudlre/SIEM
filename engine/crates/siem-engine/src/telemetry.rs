@@ -8,6 +8,10 @@
 //!   siem_event_lag_seconds                    délai @timestamp -> détection (latence de bout en bout)
 //!   siem_output_errors_total{output}          échecs d'écriture (opensearch, nats)
 //!   siem_rules_loaded                         nombre de règles chargées
+//!   siem_consumer_pending                     messages du stream EVENTS pas encore livrés au moteur
+//!   siem_consumer_ack_pending                 messages livrés, pas encore acquittés
+//!   siem_events_stream_bytes / _messages      occupation du stream EVENTS
+//!   siem_events_stream_max_bytes              plafond du stream (au-delà : les plus anciens sont SUPPRIMÉS)
 
 use anyhow::Result;
 use metrics_exporter_prometheus::{Matcher, PrometheusBuilder};
@@ -20,6 +24,11 @@ pub const DETECTION_DURATION: &str = "siem_detection_duration_seconds";
 pub const EVENT_LAG: &str = "siem_event_lag_seconds";
 pub const OUTPUT_ERRORS: &str = "siem_output_errors_total";
 pub const RULES_LOADED: &str = "siem_rules_loaded";
+pub const CONSUMER_PENDING: &str = "siem_consumer_pending";
+pub const CONSUMER_ACK_PENDING: &str = "siem_consumer_ack_pending";
+pub const STREAM_BYTES: &str = "siem_events_stream_bytes";
+pub const STREAM_MESSAGES: &str = "siem_events_stream_messages";
+pub const STREAM_MAX_BYTES: &str = "siem_events_stream_max_bytes";
 
 pub fn init_logging(json: bool) {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
@@ -66,6 +75,25 @@ pub fn init_metrics(addr: SocketAddr) -> Result<()> {
     );
     metrics::describe_counter!(OUTPUT_ERRORS, "Échecs d'écriture des alertes");
     metrics::describe_gauge!(RULES_LOADED, "Règles Sigma chargées");
+    metrics::describe_gauge!(
+        CONSUMER_PENDING,
+        "Messages du stream EVENTS pas encore livrés au moteur"
+    );
+    metrics::describe_gauge!(
+        CONSUMER_ACK_PENDING,
+        "Messages livrés au moteur, pas encore acquittés"
+    );
+    metrics::describe_gauge!(
+        STREAM_BYTES,
+        metrics::Unit::Bytes,
+        "Octets occupés par le stream EVENTS"
+    );
+    metrics::describe_gauge!(STREAM_MESSAGES, "Messages présents dans le stream EVENTS");
+    metrics::describe_gauge!(
+        STREAM_MAX_BYTES,
+        metrics::Unit::Bytes,
+        "Plafond du stream EVENTS (discard old : au-delà, les plus anciens sont supprimés)"
+    );
     Ok(())
 }
 

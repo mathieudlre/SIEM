@@ -17,6 +17,14 @@ Un SIEM de homelab pour apprendre. La collecte, le stockage et la visualisation 
 | 6 | SOAR : playbooks YAML, modes dry-run / approval / auto, validation humaine, journal, retour arrière, agent de réponse | ✅ |
 | 7 | Tests et durcissement : matrice Sigma, couverture imposée, `simulate_attacks.sh`, CA et TLS vérifié, comptes à moindre privilège, conteneurs durcis | ✅ |
 
+La suite est organisée en **lots** (audit, architecture cible et roadmap dans [docs/](docs/ROADMAP.md)) :
+
+| Lot | Contenu | État |
+|---|---|---|
+| 0 | CI (tests, lint, Vector, cargo-deny, gitleaks, Trivy), documentation d'audit et d'architecture, ADR | ✅ |
+| 1 | Durcissement : comptes NATS minimaux, comparaison de jetons à temps constant, entrée de rejeu limitée, images épinglées par digest | ✅ |
+| 2 | Sauvegardes OpenSearch planifiées et testées, alertes d'exploitation Prometheus notifiées par `siem-notify` | ✅ |
+
 ## Architecture
 
 ```mermaid
@@ -66,7 +74,7 @@ L'hôte a 31 Go ; la VM WSL2 de Docker Desktop en voit 16 Go.
 | vector | 256 Mo | 1 | ~50 Mo mesurés |
 | victim-linux | 128 Mo | 1 | ~5 Mo mesurés, plus `lab-agent` (phase 6, ~3 Mo) |
 | attacker | 64 Mo | 1 | |
-| siem-init, certs-init | 64 Mo chacun | 1, 7 | S'arrêtent après l'initialisation |
+| siem-init, certs-init, storage-init | 64 Mo chacun | 1, 7, lot 2 | S'arrêtent après l'initialisation |
 | siem-engine (Rust) | 256 Mo | 2 | Image d'environ 100 Mo (build multi-étapes) |
 | prometheus | 256 Mo | 2 | Rétention 7 jours |
 | siem-notify (Rust) | 64 Mo | 5 | Notifications |
@@ -541,6 +549,13 @@ docker compose logs siem-soar | Select-String 'playbook chargé'
 
 Une **nouvelle sorte d'action** demande deux modifications : l'agent (`engine/crates/lab-agent`, une route et sa commande inverse) et `ActionKind` dans `siem-soar`.
 
+## Sauvegardes et alertes d'exploitation
+
+- **Sauvegardes** : un snapshot des index `siem-*` chaque nuit (03:00 UTC) dans le volume `snapshots`, 14 jours conservés. À la demande : `./scripts/backup.ps1` ; liste : `-List` ; restauration **sans rien écraser** : `./scripts/restore.ps1 -Snapshot <nom>`. Vérification complète : `./scripts/check_backup.ps1`.
+- **Alertes d'exploitation** : 12 règles Prometheus (service injoignable, moteur arrêté, stream presque plein, latence, échecs d'écriture ou de notification, capteur muet…), envoyées par `siem-notify` sur les canaux habituels, au déclenchement puis à la résolution. Liste en cours : http://localhost:9090/alerts.
+
+Détails, copie hors du poste et liste des alertes : [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
 ## Tests et durcissement
 
 ### Les tests
@@ -634,7 +649,7 @@ curl.exe --cacert lab-ca.crt -u admin https://localhost:9200/_cluster/health
 - **NATS** n'est pas chiffré. Il n'écoute que sur le réseau Docker interne et sur `127.0.0.1`, et chaque compte n'a que les sujets qu'il lui faut. Pour aller plus loin, la même CA permettrait d'activer TLS.
 - **L'état des corrélations et des regroupements de notifications est en mémoire.** Un redémarrage du moteur oublie les fenêtres en cours. On pourrait le conserver dans NATS JetStream KV.
 - **Le compte `admin` reste partagé** entre l'humain et les scripts. Dans un vrai SOC, chaque analyste aurait son compte, idéalement via un annuaire (LDAP, SAML).
-- **Le lab tourne sur une seule machine** : pas de réplique OpenSearch, pas de haute disponibilité.
+- **Le lab tourne sur une seule machine** : pas de réplique OpenSearch, pas de haute disponibilité. Les snapshots sont sur le même disque : pour se protéger d'une panne de disque, copier le volume ailleurs (voir docs/DEPLOYMENT.md).
 
 ## Dépannage
 

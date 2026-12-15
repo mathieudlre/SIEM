@@ -8,6 +8,10 @@ global:
   scrape_interval: 15s
   evaluation_interval: 15s
 
+# Alertes d'exploitation (lot 2), lues et notifiées par siem-notify
+rule_files:
+  - /etc/prometheus/rules/*.rules.yml
+
 scrape_configs:
   - job_name: siem-engine
     static_configs:

@@ -24,6 +24,11 @@ plugins.security.authcz.admin_dn:
 plugins.security.nodes_dn:
   - "CN=opensearch,OU=lab,O=SIEM-lab"
 
+# --- Sauvegardes (lot 2) ----------------------------------------------------------
+# Dépôt de snapshots de type « fs » : volume Docker « snapshots », préparé par
+# storage-init. Le dépôt et la politique planifiée sont créés par siem-init.
+path.repo: ["/usr/share/opensearch/snapshots"]
+
 # --- Sécurité ----------------------------------------------------------------------
 # Premier démarrage (volume vide) : initialise l'index de sécurité avec les fichiers
 # de l'image ; siem-init fixe ensuite le mot de passe admin et crée les comptes.

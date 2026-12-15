@@ -22,5 +22,6 @@ COPY --from=nats /usr/local/bin/nats /usr/local/bin/nats
 COPY init.sh /init.sh
 COPY dashboards.sh /dashboards.sh
 COPY certs.sh /certs.sh
-RUN chmod +x /init.sh /dashboards.sh /certs.sh
+COPY volumes.sh /volumes.sh
+RUN chmod +x /init.sh /dashboards.sh /certs.sh /volumes.sh
 ENTRYPOINT ["/init.sh"]

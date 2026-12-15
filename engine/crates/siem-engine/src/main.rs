@@ -122,7 +122,7 @@ async fn main() -> Result<()> {
                         window.add(events, alerts);
                         if last_health.elapsed() >= HEALTH_INTERVAL {
                             last_health = Instant::now();
-                            let doc = window.report(&consumer, &pipeline).await;
+                            let doc = window.report(&consumer, &stream, &pipeline).await;
                             if let Err(e) = opensearch.index_document(&health::index_name(), &doc).await {
                                 warn!("écriture du document de santé impossible : {e:#}");
                             }
