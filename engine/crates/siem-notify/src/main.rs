@@ -12,6 +12,7 @@
 
 mod channels;
 mod grouping;
+mod platform;
 mod render;
 
 use anyhow::{Context, Result};
@@ -39,6 +40,11 @@ struct Config {
     email_min_level: Level,
     dashboards_url: String,
     metrics_addr: SocketAddr,
+    /// Alertes d'exploitation : API de Prometheus (vide = désactivé)
+    prometheus_url: Option<String>,
+    /// Adresse de l'interface de Prometheus, citée dans les notifications
+    prometheus_ui: String,
+    platform_poll: Duration,
 }
 
 fn env_or(name: &str, default: &str) -> String {
@@ -102,6 +108,10 @@ impl Config {
             email_min_level: level("EMAIL_MIN_LEVEL", Level::High)?,
             dashboards_url: env_or("DASHBOARDS_URL", "http://localhost:5601"),
             metrics_addr: env_or("METRICS_ADDR", "0.0.0.0:9101").parse()?,
+            prometheus_url: Some(env_or("PROMETHEUS_URL", "http://prometheus:9090"))
+                .filter(|s| !s.trim().is_empty()),
+            prometheus_ui: env_or("PROMETHEUS_UI_URL", "http://localhost:9090"),
+            platform_poll: secs("PLATFORM_POLL_SECS", 30)?,
         })
     }
 }
@@ -187,9 +197,35 @@ async fn main() -> Result<()> {
 
     let mut grouper = Grouper::new(cfg.grouping.clone());
     let mut tick = tokio::time::interval(Duration::from_secs(2));
+    // Alertes d'exploitation (lot 2) : lecture périodique de Prometheus
+    let http = reqwest::Client::builder()
+        .user_agent("siem-notify")
+        .build()?;
+    let mut tracker = platform::Tracker::default();
+    let mut platform_tick = tokio::time::interval(cfg.platform_poll);
+    if let Some(url) = &cfg.prometheus_url {
+        info!(prometheus = %url, every_s = cfg.platform_poll.as_secs(), "alertes d'exploitation actives");
+    }
     loop {
         tokio::select! {
             _ = tokio::signal::ctrl_c() => { info!("arrêt demandé"); break; }
+            _ = platform_tick.tick(), if cfg.prometheus_url.is_some() => {
+                let url = cfg.prometheus_url.as_deref().unwrap_or_default();
+                match platform::fetch(&http, url).await {
+                    // Prometheus injoignable : on ne compare PAS (sinon toutes les
+                    // alertes en cours paraîtraient résolues)
+                    Err(e) => {
+                        counter!("siem_notify_platform_fetch_errors_total").increment(1);
+                        warn!("alertes d'exploitation : {e:#}");
+                    }
+                    Ok(alerts) => {
+                        for change in tracker.update(alerts) {
+                            notify_platform(&change, discord.as_ref(), email.as_ref(), &cfg).await;
+                        }
+                        gauge!("siem_notify_platform_firing").set(tracker.firing_count() as f64);
+                    }
+                }
+            }
             _ = tick.tick() => {
                 for n in grouper.flush(Utc::now().timestamp_millis()) {
                     notify(&n, discord.as_ref(), email.as_ref(), &cfg).await;
@@ -244,11 +280,55 @@ async fn notify(
         "notification"
     );
     counter!("siem_notify_sent_total", "channel" => "log").increment(1);
-    if let Some(d) = discord {
-        match d
-            .send(&render::discord_payload(n, &cfg.dashboards_url))
-            .await
-        {
+    let mail = (n.level >= cfg.email_min_level).then(|| render::email(n, &cfg.dashboards_url));
+    send(
+        discord.map(|d| (d, render::discord_payload(n, &cfg.dashboards_url))),
+        email.zip(mail),
+    )
+    .await;
+}
+
+/// Alerte d'exploitation : mêmes canaux et mêmes seuils que les alertes de sécurité
+/// (warning -> journal + Discord ; critical -> email en plus, avec les réglages par défaut).
+async fn notify_platform(
+    c: &platform::Change,
+    discord: Option<&Discord>,
+    email: Option<&Email>,
+    cfg: &Config,
+) {
+    let a = c.alert();
+    let state = match c {
+        platform::Change::Firing(_) => "firing",
+        platform::Change::Resolved(_) => "resolved",
+    };
+    info!(
+        notification = "plateforme",
+        state,
+        alert = a.name(),
+        level = %a.level(),
+        labels = ?a.labels,
+        "alerte d'exploitation"
+    );
+    counter!("siem_notify_platform_alerts_total", "state" => state).increment(1);
+    counter!("siem_notify_sent_total", "channel" => "log").increment(1);
+    if a.level() < cfg.grouping.min_level {
+        return;
+    }
+    let mail = (a.level() >= cfg.email_min_level).then(|| platform::email(c, &cfg.prometheus_ui));
+    send(
+        discord.map(|d| (d, platform::discord_payload(c, &cfg.prometheus_ui))),
+        email.zip(mail),
+    )
+    .await;
+}
+
+/// Envoi sur Discord et par email, avec les compteurs de succès et d'échec.
+async fn send(
+    discord: Option<(&Discord, serde_json::Value)>,
+    email: Option<(&Email, (String, String))>,
+) {
+    if let Some((d, payload)) = discord {
+        match d.send(&payload).await {
             Ok(()) => counter!("siem_notify_sent_total", "channel" => "discord").increment(1),
             Err(e) => {
                 counter!("siem_notify_failed_total", "channel" => "discord").increment(1);
@@ -256,10 +336,7 @@ async fn notify(
             }
         }
     }
-    if let Some(m) = email
-        && n.level >= cfg.email_min_level
-    {
-        let (subject, body) = render::email(n, &cfg.dashboards_url);
+    if let Some((m, (subject, body))) = email {
         match m.send(&subject, body).await {
             Ok(()) => counter!("siem_notify_sent_total", "channel" => "email").increment(1),
             Err(e) => {

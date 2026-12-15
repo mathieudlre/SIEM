@@ -94,6 +94,42 @@ for f in /ism/*.json; do
   log "politique ISM '$name' ($verb)"
 done
 
+# --- 3 bis. Sauvegardes : dépôt de snapshots et politique planifiée (lot 2) ------
+# Dépôt « fs » sur le volume snapshots (path.repo dans opensearch.yml). PUT idempotent.
+REPO="siem-backups"
+res="$($CURL -X PUT "$OS/_snapshot/$REPO" --data-binary \
+  '{"type": "fs", "settings": {"location": "/usr/share/opensearch/snapshots", "compress": true}}')"
+echo "$res" | grep -q '"acknowledged":true' || { log "dépôt de snapshots : ERREUR $res"; exit 1; }
+log "dépôt de snapshots '$REPO' prêt"
+
+# Politique Snapshot Management : un snapshot des index siem-* chaque nuit, purge
+# des plus anciens. Création, ou mise à jour avec contrôle de version (comme l'ISM).
+SM="siem-daily"
+sm_body="$(jq -n \
+  --arg cron "${SNAPSHOT_CRON:-0 3 * * *}" \
+  --arg age "${SNAPSHOT_MAX_AGE:-14d}" \
+  --argjson count "${SNAPSHOT_MAX_COUNT:-14}" \
+  --arg repo "$REPO" '{
+  description: "Sauvegarde quotidienne des index du SIEM (lot 2)",
+  creation: {schedule: {cron: {expression: $cron, timezone: "UTC"}}, time_limit: "1h"},
+  deletion: {schedule: {cron: {expression: $cron, timezone: "UTC"}},
+             condition: {max_age: $age, max_count: $count, min_count: 1}, time_limit: "1h"},
+  snapshot_config: {repository: $repo, indices: "siem-*", date_format: "yyyy.MM.dd-HH.mm",
+                    timezone: "UTC", include_global_state: false, ignore_unavailable: true,
+                    partial: false}
+}')"
+current="$($CURL "$OS/_plugins/_sm/policies/$SM")"
+if echo "$current" | jq -e '._seq_no' >/dev/null 2>&1; then
+  seq="$(echo "$current" | jq '._seq_no')"; term="$(echo "$current" | jq '._primary_term')"
+  res="$(echo "$sm_body" | $CURL -X PUT "$OS/_plugins/_sm/policies/$SM?if_seq_no=$seq&if_primary_term=$term" --data-binary @-)"
+  verb="mise à jour"
+else
+  res="$(echo "$sm_body" | $CURL -X POST "$OS/_plugins/_sm/policies/$SM" --data-binary @-)"
+  verb="création"
+fi
+echo "$res" | jq -e '._id' >/dev/null || { log "politique de snapshots $SM : ERREUR $res"; exit 1; }
+log "politique de snapshots '$SM' ($verb)"
+
 # --- 4. Streams NATS JetStream ------------------------------------------------
 # Compte « admin » (seul autorisé à administrer JetStream). Identifiants passés par
 # l'environnement de la CLI (NATS_USER, NATS_PASSWORD), jamais en argument : un

@@ -22,6 +22,7 @@ env:
   VECTOR_IMAGE: timberio/vector:0.63.0-debian@sha256:66a72f7c2ba5e0a8a188cf8d5ea50eb7f9802b24150190fed33e577eb60bba54
   TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
   GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+  PROMETHEUS_IMAGE: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
 
 jobs:
   rust:
@@ -80,6 +81,23 @@ jobs:
           docker run --rm -v "$PWD/collectors/vector:/etc/vector:ro" \
             -v "$RUNNER_TEMP/secrets:/run/secrets:ro" --entrypoint vector "$VECTOR_IMAGE" \
             validate --no-environment '/etc/vector/conf.d/*.yaml'
+
+  prometheus:
+    name: Alertes d'exploitation (promtool)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: promtool check (configuration et règles)
+        run: |
+          docker run --rm -v "$PWD/config/prometheus:/etc/prometheus:ro" --entrypoint promtool "$PROMETHEUS_IMAGE" \
+            check config /etc/prometheus/prometheus.yml
+      # Chaque alerte : un cas où elle se déclenche, un où elle reste muette
+      - name: promtool test rules
+        run: |
+          docker run --rm -v "$PWD/config/prometheus:/p:ro" -w /p/rules --entrypoint promtool "$PROMETHEUS_IMAGE" \
+            test rules siem.test.yml
 
   compose:
     name: Docker Compose (syntaxe)

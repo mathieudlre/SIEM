@@ -62,6 +62,22 @@ services:
     restart: "no"
     logging: *default-logging
 
+  # Préparation des volumes (one-shot, root) : le dépôt de snapshots doit appartenir
+  # à l'utilisateur d'OpenSearch (uid 1000) avant son démarrage (lot 2).
+  storage-init:
+    image: siem-lab/init:dev
+    container_name: siem-storage-init
+    entrypoint: ["/volumes.sh"]
+    volumes:
+      - snapshots:/snapshots
+    network_mode: none
+    mem_limit: 64m
+    restart: "no"
+    depends_on:
+      certs-init:
+        condition: service_completed_successfully   # même image, construite par certs-init
+    logging: *default-logging
+
   # ---------------------------------------------------------------------------
   # Stockage et recherche
   # ---------------------------------------------------------------------------
@@ -88,6 +104,7 @@ services:
     mem_limit: 3g
     volumes:
       - opensearch-data:/usr/share/opensearch/data
+      - snapshots:/usr/share/opensearch/snapshots   # dépôt de sauvegardes (path.repo)
       - ./config/opensearch/opensearch.yml:/usr/share/opensearch/config/opensearch.yml:ro
       - type: volume                  # certificat et clé du nœud seulement
         source: certs
@@ -99,6 +116,8 @@ services:
     networks: [siem]
     depends_on:
       certs-init:
+        condition: service_completed_successfully
+      storage-init:
         condition: service_completed_successfully
     healthcheck:
       # Sans identifiants : 401 = HTTPS servi ET sécurité initialisée (503 sinon).
@@ -193,6 +212,9 @@ services:
       - EVENTS_STREAM_MAX_AGE=${EVENTS_STREAM_MAX_AGE:-24h}
       - EVENTS_STREAM_MAX_BYTES=${EVENTS_STREAM_MAX_BYTES:-1GB}
       - ALERTS_RETENTION_DAYS=${ALERTS_RETENTION_DAYS:-90}
+      - SNAPSHOT_CRON=${SNAPSHOT_CRON:-0 3 * * *}
+      - SNAPSHOT_MAX_AGE=${SNAPSHOT_MAX_AGE:-14d}
+      - SNAPSHOT_MAX_COUNT=${SNAPSHOT_MAX_COUNT:-14}
     volumes:
       - ./dashboards/index-templates:/templates:ro
       - ./dashboards/ism:/ism:ro
@@ -324,6 +346,10 @@ services:
       - NOTIFY_GROUP_INTERVAL_SECS=${NOTIFY_GROUP_INTERVAL_SECS:-600}
       - DASHBOARDS_URL=http://localhost:5601
       - METRICS_ADDR=0.0.0.0:9101
+      # Alertes d'exploitation (lot 2) : lues dans Prometheus toutes les 30 s
+      - PROMETHEUS_URL=http://prometheus:9090
+      - PROMETHEUS_UI_URL=http://localhost:9090
+      - PLATFORM_POLL_SECS=30
     secrets:
       - nats_notifier_password
       - discord_webhook_url
@@ -447,6 +473,7 @@ services:
       - --storage.tsdb.retention.size=1GB
     volumes:
       - ./config/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./config/prometheus/rules:/etc/prometheus/rules:ro
       - prometheus-data:/prometheus
     mem_limit: 256m
     ports:
@@ -566,6 +593,7 @@ volumes:
   firewall-logs:
   suricata-logs:
   certs:                      # CA et certificats du lab (certs-init)
+  snapshots:                  # sauvegardes OpenSearch (dépôt « siem-backups », lot 2)
 
 # Secrets Compose alimentés par les variables de .env, montés en fichiers
 # dans /run/secrets/ des seuls services qui les déclarent.

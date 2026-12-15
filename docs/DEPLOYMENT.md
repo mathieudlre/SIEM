@@ -1,0 +1,132 @@
+# Déploiement et exploitation
+
+> Lab mono-poste : Docker Desktop (WSL2) sous Windows, ou Docker sur Linux. Architecture : [ARCHITECTURE.md](ARCHITECTURE.md) ; choix de Compose : [ADR-0011](adr/0011-deploiement-compose.md).
+
+## 1. Installation
+
+Prérequis : Docker Desktop avec au moins 8 Go alloués à sa VM (budget de la stack : ≈ 6 Go, voir le README).
+
+```powershell
+./scripts/init_env.ps1
+```
+
+```powershell
+docker compose up -d
+```
+
+`init_env.ps1` crée `.env` depuis `.env.example` et remplace chaque `CHANGE_ME` par un secret aléatoire, sans jamais afficher ni modifier une valeur existante. Ordre de démarrage (géré par Compose) :
+
+```mermaid
+flowchart LR
+  C[certs-init<br/>CA et certificats] --> S[storage-init<br/>volume de snapshots]
+  S --> OS[OpenSearch]
+  C --> OS
+  OS --> I[siem-init<br/>comptes, templates, ISM,<br/>snapshots, streams NATS]
+  N[NATS] --> I
+  I --> V[Vector] & E[siem-engine] & NT[siem-notify] & SO[siem-soar] & D[Dashboards]
+```
+
+Vérification : `./scripts/check_phase0.ps1` (socle), puis les autres `check_phase*.ps1` selon le besoin.
+
+## 2. Mise à jour
+
+Après un `git pull` :
+
+```powershell
+./scripts/init_env.ps1
+```
+
+```powershell
+docker compose build
+```
+
+```powershell
+docker compose up -d
+```
+
+`init_env.ps1` ajoute les nouvelles clés de `.env.example` (par exemple `NATS_ADMIN_PASSWORD` au lot 1) sans toucher aux autres. `siem-init` est idempotent : il est relancé au démarrage et met à jour comptes, templates, politiques et streams.
+
+**Avant une mise à jour importante**, faire une sauvegarde nommée :
+
+```powershell
+./scripts/backup.ps1 -Name avant-maj
+```
+
+## 3. Sauvegarde et restauration
+
+### Ce qui est sauvegardé
+
+| Donnée | Sauvegarde | Où |
+|---|---|---|
+| Index `siem-*` (événements, alertes, santé, journal SOAR) | **Automatique**, chaque nuit à 03:00 UTC (politique Snapshot Management `siem-daily`) ; à la demande avec `backup.ps1` | Dépôt `siem-backups`, volume Docker `snapshots` |
+| État de corrélation, groupes de notifications | Non (en mémoire, voir ADR-0012) | — |
+| Stream NATS `EVENTS` | Non : tampon de 24 h, les événements sont aussi dans OpenSearch | Volume `nats-data` |
+| Métriques Prometheus | Non (7 jours, reconstructibles) | Volume `prometheus-data` |
+| `.env` (secrets), volume `certs` (CA du lab) | **Non : à sauvegarder soi-même**, hors du dépôt Git | Poste |
+
+Réglages (`.env`) : `SNAPSHOT_CRON` (expression cron, UTC), `SNAPSHOT_MAX_AGE` (14d), `SNAPSHOT_MAX_COUNT` (14). Les snapshots sont **incrémentaux** : seuls les segments nouveaux sont copiés. Appliquer un changement : `docker compose run --rm siem-init`.
+
+### Commandes
+
+| Besoin | Commande |
+|---|---|
+| Snapshot immédiat | `./scripts/backup.ps1` (nom `manuel-<date UTC>`) ou `./scripts/backup.ps1 -Name <nom>` |
+| Lister les snapshots | `./scripts/backup.ps1 -List` |
+| Consulter un snapshot **sans rien écraser** | `./scripts/restore.ps1 -Snapshot <nom>` → index `restored-siem-*` |
+| Restaurer une partie | `./scripts/restore.ps1 -Snapshot <nom> -Indices 'siem-alerts-*'` |
+| **Remplacer** des index par leur sauvegarde | `./scripts/restore.ps1 -Snapshot <nom> -Indices '<index>' -Replace` — les index sont fermés puis restaurés ; **les documents écrits après le snapshot sont perdus** |
+| Vérifier toute la chaîne | `./scripts/check_backup.ps1` (snapshot de test, restauration sous un autre nom, comparaison, nettoyage ; ne touche pas aux index en service) |
+
+Les index restaurés sous un préfixe ne correspondent plus à `siem-*` : ils n'apparaissent pas dans les dashboards et la rétention ISM ne les supprime pas. Les supprimer après usage (Dashboards → Dev Tools : `DELETE /restored-*`).
+
+### Copie hors du poste
+
+Le volume `snapshots` est sur la même machine que les données : il protège d'une erreur (index supprimé, mise à jour ratée), **pas** d'une panne de disque. Pour une copie externe, archiver le volume :
+
+```powershell
+docker run --rm -v siem-lab_snapshots:/s:ro -v "${PWD}:/out" alpine tar czf /out/siem-snapshots.tgz -C /s .
+```
+
+Restauration sur une nouvelle installation : extraire l'archive dans le volume `snapshots` (même commande avec `tar xzf`, volume monté en écriture), relancer `siem-init`, puis `restore.ps1`.
+
+## 4. Alertes d'exploitation
+
+Prometheus évalue les règles de `config/prometheus/rules/siem.rules.yml` ; `siem-notify` lit ses alertes toutes les 30 s et les envoie sur les mêmes canaux que les alertes de sécurité, une fois au déclenchement (« EN COURS ») et une fois à la résolution (« RÉSOLU »). Les alertes `warning` vont dans le journal et sur Discord ; les `critical` aussi par email (avec les réglages par défaut `NOTIFY_MIN_LEVEL` et `EMAIL_MIN_LEVEL`). Liste en cours : http://localhost:9090/alerts.
+
+| Alerte | Sévérité | Condition |
+|---|---|---|
+| `SiemServiceInjoignable` | critical | Une cible Prometheus ne répond plus depuis 2 min |
+| `SiemMoteurNeTraiteRien` | critical | Vector publie dans NATS mais le moteur ne traite rien depuis 15 min |
+| `SiemStreamEventsPresquePlein` | warning | Stream `EVENTS` rempli à plus de 80 % |
+| `SiemStreamEventsPlein` | critical | Plus de 95 % : des événements sont supprimés sans analyse |
+| `SiemRetardDeTraitement` | warning | Plus de 10 000 événements en attente pendant 10 min |
+| `SiemLatenceDeDetection` | warning | Latence p95 supérieure à 2 min pendant 10 min |
+| `SiemEcritureDesAlertesEnEchec` | critical | Échec d'écriture des alertes (OpenSearch ou NATS) |
+| `SiemCorrelationSaturee` | warning | Des groupes de corrélation ont été abandonnés |
+| `SiemCapteurReseauMuet` | warning | Suricata n'envoie plus rien depuis 30 min (seule source continue du lab) |
+| `SiemRejeuEcarte` | warning | Rejeu : débit dépassé ou événement trop volumineux |
+| `SiemNotificationsEnEchec` | warning | Échec d'envoi Discord ou email |
+| `SiemActionDeReponseEnEchec` | warning | Action SOAR ou retour arrière en échec |
+
+Ajouter une alerte : l'écrire dans `siem.rules.yml`, ajouter un cas positif et un cas négatif dans `siem.test.yml`, vérifier avec :
+
+```powershell
+docker run --rm -v "${PWD}/config/prometheus:/p:ro" -w /p/rules --entrypoint promtool prom/prometheus:v3.17.0 test rules siem.test.yml
+```
+
+puis `docker compose restart prometheus`.
+
+**Limites :** si Prometheus est arrêté, aucune alerte d'exploitation n'est évaluée (`siem-notify` journalise l'erreur de lecture et ne déclare rien « résolu ») ; un redémarrage de `siem-notify` renotifie les alertes encore en cours ; l'échec d'un snapshot planifié n'est pas encore alerté (DEBT-09).
+
+## 5. Ports (tous liés à 127.0.0.1)
+
+| Port | Service |
+|---|---|
+| 5601 | OpenSearch Dashboards |
+| 9200 | API OpenSearch (TLS, CA du lab) |
+| 4222, 8222 | NATS (clients, monitoring) |
+| 8080, 8686 | Vector (rejeu authentifié, API) |
+| 9090 | Prometheus |
+| 9100, 9101 | Métriques du moteur et du notificateur |
+| 9102 | Page et API de validation SOAR |
+| 8025 | Mailpit (emails du lab) |

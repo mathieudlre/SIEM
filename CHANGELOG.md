@@ -5,6 +5,18 @@ Les phases 0 à 7 ont été reconstituées à partir de l'historique Git.
 
 ## [Non publié]
 
+### Lot 2 — Sauvegardes et alertes d'exploitation
+#### Ajouté
+- **Sauvegardes OpenSearch** : volume `snapshots` (préparé par le nouveau service one-shot `storage-init`), `path.repo`, dépôt `siem-backups` et politique Snapshot Management `siem-daily` créés par `siem-init` (index `siem-*`, chaque nuit, 14 jours ; réglables par `SNAPSHOT_CRON`, `SNAPSHOT_MAX_AGE`, `SNAPSHOT_MAX_COUNT`).
+- Scripts `backup.ps1` (snapshot, liste), `restore.ps1` (restauration sous un préfixe par défaut, `-Replace` explicite pour écraser), `check_backup.ps1` (vérification de bout en bout sans toucher aux index en service) ; module commun `scripts/lib/OpenSearch.ps1`.
+- **12 alertes d'exploitation** Prometheus (`config/prometheus/rules/siem.rules.yml`) et leurs tests `promtool` (`siem.test.yml`), exécutés dans un nouveau job de CI.
+- **siem-notify** lit les alertes de Prometheus toutes les 30 s et les notifie au déclenchement puis à la résolution (journal, Discord, email selon la sévérité), sans Alertmanager.
+- **siem-engine** expose l'occupation du stream `EVENTS` et le retard du consommateur (`siem_events_stream_*`, `siem_consumer_pending`, `siem_consumer_ack_pending`), aussi dans les documents de santé.
+- `docs/DEPLOYMENT.md` : installation, mise à jour, sauvegarde et restauration, copie hors du poste, alertes d'exploitation.
+
+#### Modifié
+- `siem-notify` : envoi Discord/email factorisé entre alertes de sécurité et alertes d'exploitation.
+
 ### Lot 1 — Durcissement rapide
 #### Sécurité
 - **NATS, moindre privilège** : nouveau compte `admin`, seul autorisé à administrer JetStream, utilisé uniquement par `siem-init`. Vector ne peut plus que publier sur `events.>` ; le moteur ne garde que son consommateur du stream `EVENTS` et la publication des alertes ; notificateur et SOAR ne peuvent plus supprimer de consommateur. Vérifié par `check_phase7.ps1` (tests non destructifs).

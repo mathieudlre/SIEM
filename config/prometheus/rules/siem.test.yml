@@ -1,0 +1,150 @@
+# Tests des alertes d'exploitation (siem.rules.yml) : promtool test rules siem.test.yml
+# Chaque alerte a au moins un cas où elle se déclenche et un où elle reste muette.
+rule_files:
+  - siem.rules.yml
+evaluation_interval: 1m
+
+tests:
+  # --- Service injoignable -------------------------------------------------------
+  - interval: 1m
+    input_series:
+      - series: 'up{job="siem-engine", instance="siem-engine:9100"}'
+        values: '1 1 0 0 0 0 0'
+      - series: 'up{job="vector", instance="vector:9598"}'
+        values: '1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 3m            # en panne depuis 1 min : pas encore (for: 2m)
+        alertname: SiemServiceInjoignable
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: SiemServiceInjoignable
+        exp_alerts:
+          - exp_labels: {severity: critical, job: siem-engine, instance: "siem-engine:9100"}
+            exp_annotations:
+              summary: "siem-engine ne répond plus à Prometheus"
+              description: "La cible siem-engine:9100 est injoignable depuis 2 minutes : service arrêté ou en boucle de redémarrage (docker compose ps, docker compose logs siem-engine)."
+
+  # --- Moteur arrêté alors que Vector publie ---------------------------------------
+  - interval: 1m
+    input_series:
+      - series: 'vector_component_sent_events_total{component_id="nats_events"}'
+        values: '0+10x40'
+      - series: 'siem_events_received_total{module="system"}'
+        values: '0+10x10 100x30'       # le moteur s'arrête à t=10m
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SiemMoteurNeTraiteRien
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: SiemMoteurNeTraiteRien
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "Vector publie des événements, le moteur n'en traite aucun"
+              description: "Depuis 15 minutes, des événements arrivent dans NATS mais siem-engine n'en consomme plus : la détection est aveugle. Voir docker compose logs siem-engine."
+
+  # --- Lab au repos : rien n'est publié, rien n'est traité : pas d'alerte ------------
+  - interval: 1m
+    input_series:
+      - series: 'vector_component_sent_events_total{component_id="nats_events"}'
+        values: '50x40'
+      - series: 'siem_events_received_total{module="system"}'
+        values: '50x40'
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: SiemMoteurNeTraiteRien
+        exp_alerts: []
+
+  # --- Stream EVENTS ------------------------------------------------------------------
+  - interval: 1m
+    input_series:
+      - series: 'siem_events_stream_max_bytes'
+        values: '1000x20'
+      - series: 'siem_events_stream_bytes'
+        values: '500x5 850x15'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: SiemStreamEventsPresquePlein
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: SiemStreamEventsPresquePlein
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "Stream EVENTS rempli à 85%"
+              description: "Au plafond (EVENTS_STREAM_MAX_BYTES), NATS supprime les événements les plus anciens, analysés ou non. Le moteur prend du retard ou est arrêté."
+      - eval_time: 12m
+        alertname: SiemStreamEventsPlein
+        exp_alerts: []
+
+  # --- Erreurs d'écriture --------------------------------------------------------------
+  - interval: 1m
+    input_series:
+      - series: 'siem_output_errors_total{output="opensearch"}'
+        values: '0x10 3x10'
+      - series: 'siem_output_errors_total{output="nats"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: SiemEcritureDesAlertesEnEchec
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: SiemEcritureDesAlertesEnEchec
+        exp_alerts:
+          - exp_labels: {severity: critical, output: opensearch}
+            exp_annotations:
+              summary: "Écriture des alertes impossible vers opensearch"
+              description: "Les lots concernés sont renvoyés dans NATS et retraités ; si l'erreur persiste, le stream se remplit. Voir docker compose logs siem-engine."
+
+  # --- Capteur réseau muet ----------------------------------------------------------------
+  - interval: 1m
+    input_series:
+      - series: 'vector_component_received_events_total{component_id="suricata_eve"}'
+        values: '0+5x20 100x40'          # silence à partir de t=20m
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: SiemCapteurReseauMuet
+        exp_alerts: []
+      - eval_time: 55m
+        alertname: SiemCapteurReseauMuet
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "Suricata n'envoie plus rien depuis 30 minutes"
+              description: "Suricata écrit en continu (flux, statistiques) : un silence signale un capteur arrêté ou un journal EVE qui n'est plus lu."
+
+  # --- Rejeu écarté ---------------------------------------------------------------------------
+  - interval: 1m
+    input_series:
+      - series: 'vector_component_discarded_events_total{component_id="replay_throttle"}'
+        values: '0x5 500x10'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: SiemRejeuEcarte
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: SiemRejeuEcarte
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "Entrée de rejeu : des événements ont été écartés"
+              description: "Débit supérieur à 2 000 événements/s, ou événements de plus de 256 Kio (témoins « oversized » dans siem-events-unknown-*). Rejeu trop rapide, ou injection depuis le réseau du lab."
+
+  # --- Action de réponse en échec --------------------------------------------------------------
+  - interval: 1m
+    input_series:
+      - series: 'siem_soar_actions_total{playbook="block-bruteforce-source", status="executed"}'
+        values: '0+1x10'
+      - series: 'siem_soar_actions_total{playbook="isolate-host-c2", status="failed"}'
+        values: '0x5 1x5'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: SiemActionDeReponseEnEchec
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: SiemActionDeReponseEnEchec
+        exp_alerts:
+          - exp_labels: {severity: warning, playbook: isolate-host-c2}
+            exp_annotations:
+              summary: "Action de réponse en échec (isolate-host-c2)"
+              description: "Une action SOAR ou son retour arrière a échoué : vérifier l'état réel de l'hôte (http://localhost:9102)."
