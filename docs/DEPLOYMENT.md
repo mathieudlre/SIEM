@@ -46,6 +46,16 @@ docker compose up -d
 
 `init_env.ps1` ajoute les nouvelles clés de `.env.example` (par exemple `NATS_ADMIN_PASSWORD` au lot 1) sans toucher aux autres. `siem-init` est idempotent : il est relancé au démarrage et met à jour comptes, templates, politiques et streams.
 
+**Passage au lot 3 (TLS interne).** `certs-init` émet les nouveaux certificats au démarrage suivant (la CA existante est conservée). Tous les clients NATS passent en TLS en même temps : NATS refuse désormais toute connexion en clair, donc mettre à jour **toute** la pile d'un coup (`build` puis `up -d` ci-dessus), pas service par service. Exporter ensuite la CA pour `siemctl` :
+
+```powershell
+./scripts/export_ca.ps1
+```
+
+Un moteur lancé hors Docker (port 4222) doit maintenant présenter un certificat client : définir `NATS_URL=tls://localhost:4222`, `NATS_CA_FILE`, `NATS_CERT_FILE` et `NATS_KEY_FILE` (certificat à copier depuis le volume `certs`, sous-dossier `engine/`).
+
+**Renouvellement des certificats.** `certs-init` réémet un certificat à 30 jours de son expiration, mais les services ne relisent leurs certificats qu'au démarrage : après un renouvellement, `docker compose restart`.
+
 **Avant une mise à jour importante**, faire une sauvegarde nommée :
 
 ```powershell
@@ -124,8 +134,8 @@ puis `docker compose restart prometheus`.
 |---|---|
 | 5601 | OpenSearch Dashboards |
 | 9200 | API OpenSearch (TLS, CA du lab) |
-| 4222, 8222 | NATS (clients, monitoring) |
-| 8080, 8686 | Vector (rejeu authentifié, API) |
+| 4222, 8222 | NATS (clients en TLS mutuel, monitoring HTTP) |
+| 8080, 8686 | Vector (rejeu HTTPS authentifié, API) |
 | 9090 | Prometheus |
 | 9100, 9101 | Métriques du moteur et du notificateur |
 | 9102 | Page et API de validation SOAR |

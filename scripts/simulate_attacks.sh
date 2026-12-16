@@ -72,8 +72,8 @@ replay() {
       (if type == \"object\" and has(\"Records\") then .Records[]
        elif type == \"array\" then .[] else . end)
       | . + {\"@timestamp\": \$ts, \"siem_replay\": {\"dataset\": \$ds}}' \
-    | curl -sf -u \"replay:\$REPLAY_PASSWORD\" -H 'Content-Type: application/x-ndjson' \
-        --data-binary @- http://vector:8080/$source -o /dev/null -w '%{http_code}'" < "$file"
+    | curl -sf --cacert /certs/ca.crt -u \"replay:\$REPLAY_PASSWORD\" -H 'Content-Type: application/x-ndjson' \
+        --data-binary @- https://vector:8080/$source -o /dev/null -w '%{http_code}'" < "$file"
   echo "  $file -> /$source"
 }
 

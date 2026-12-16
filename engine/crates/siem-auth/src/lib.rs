@@ -3,12 +3,19 @@
 //!
 //! - [`secret_eq`] : compare un secret fourni par un client au secret attendu,
 //!   en temps constant, **y compris vis-à-vis de la longueur** ;
-//! - [`basic_credentials`] : décode un en-tête `Authorization: Basic …`.
+//! - [`basic_credentials`] : décode un en-tête `Authorization: Basic …` ;
+//! - [`tls`] (fonctionnalité `tls`) : serveur HTTPS à certificat client obligatoire ;
+//! - [`nats`] (fonctionnalité `nats`) : connexion à NATS en TLS mutuel.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
+
+#[cfg(feature = "nats")]
+pub mod nats;
+#[cfg(feature = "tls")]
+pub mod tls;
 
 /// Vrai si `provided` est égal à `expected`.
 ///

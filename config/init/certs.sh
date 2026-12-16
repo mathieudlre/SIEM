@@ -8,14 +8,24 @@
 #   private/ca.key                       clé de la CA (seul ce conteneur la voit)
 #   public/ca.crt                        certificat de la CA : clients (Vector, moteur...)
 #   opensearch/{node.crt,node.key,ca.crt} certificat du nœud OpenSearch (HTTP + transport)
-#   admin/{admin.crt,admin.key,ca.crt}    super-administrateur OpenSearch (siem-init)
+#   admin/{admin.crt,admin.key,ca.crt}    super-administrateur OpenSearch ; client NATS de siem-init
+#   nats/{server.crt,server.key,ca.crt}    serveur NATS (TLS, certificat client exigé)
+#   vector/{replay.*,client.*,ca.crt}      entrée de rejeu HTTPS ; client NATS de Vector
+#   engine|notify|soar/{client.*,ca.crt}    client NATS de chaque service (soar : aussi
+#                                         client de lab-agent, identité « siem-soar »)
+#   lab-agent/{server.crt,server.key,ca.crt} API HTTPS de lab-agent (victim-linux)
+#
+# Identité d'un client = son subjectAltName DNS (nom du service) ; lab-agent
+# n'accepte que « siem-soar » (ADR-0007).
 set -eu
 D=/certs
 SUBJ="/O=SIEM-lab/OU=lab"
 log() { echo "[certs] $*"; }
 
 umask 077
+SERVICES="nats vector engine notify soar lab-agent"
 mkdir -p "$D/private" "$D/public" "$D/opensearch" "$D/admin"
+for s in $SERVICES; do mkdir -p "$D/$s"; done
 
 if [ ! -s "$D/private/ca.key" ] || [ ! -s "$D/public/ca.crt" ]; then
   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$D/private/ca.key" 2>/dev/null
@@ -56,8 +66,19 @@ issue opensearch node opensearch "serverAuth,clientAuth" \
 # Super-administrateur : seul autorisé à modifier les comptes réservés (admin_dn)
 issue admin admin siem-admin "clientAuth"
 
+# TLS interne (ADR-0007) : serveurs
+issue nats server nats "serverAuth" "DNS:nats,DNS:siem-nats,DNS:localhost,IP:127.0.0.1"
+issue vector replay vector "serverAuth" "DNS:vector,DNS:siem-vector,DNS:localhost,IP:127.0.0.1"
+issue lab-agent server victim-linux "serverAuth" "DNS:victim-linux"
+# ... et clients (identité dans le subjectAltName)
+issue vector client vector "clientAuth" "DNS:vector"
+issue engine client siem-engine "clientAuth" "DNS:siem-engine"
+issue notify client siem-notify "clientAuth" "DNS:siem-notify"
+issue soar client siem-soar "clientAuth" "DNS:siem-soar"
+
 cp "$D/public/ca.crt" "$D/opensearch/ca.crt"
 cp "$D/public/ca.crt" "$D/admin/ca.crt"
+for s in $SERVICES; do cp "$D/public/ca.crt" "$D/$s/ca.crt"; done
 
 # Droits : OpenSearch tourne sous l'UID 1000 ; les clients (UID quelconque) ne
 # lisent que public/ca.crt.
@@ -67,4 +88,12 @@ chmod 700 "$D/private" "$D/admin" "$D/opensearch"
 chmod 600 "$D/private/ca.key" "$D/admin/"* "$D/opensearch/node.key"
 chmod 644 "$D/opensearch/node.crt" "$D/opensearch/ca.crt"
 chown -R 1000:1000 "$D/opensearch"
+# Services Rust de l'image siem-lab/engine : utilisateur « siem » (uid 10001).
+# NATS, Vector et lab-agent tournent en root dans leur conteneur.
+for s in $SERVICES; do
+  chmod 700 "$D/$s"
+  chmod 644 "$D/$s/"*.crt
+  chmod 600 "$D/$s/"*.key
+done
+for s in engine notify soar; do chown -R 10001:10001 "$D/$s"; done
 log "certificats prêts"

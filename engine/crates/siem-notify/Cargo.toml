@@ -12,6 +12,7 @@ siem-core.workspace = true
 tokio.workspace = true
 futures.workspace = true
 async-nats.workspace = true
+siem-auth = { workspace = true, features = ["nats"] }
 reqwest.workspace = true
 serde_json.workspace = true
 chrono.workspace = true

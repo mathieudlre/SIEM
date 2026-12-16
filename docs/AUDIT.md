@@ -134,6 +134,7 @@ Gravité : **Critique / Élevée / Moyenne / Faible**, évaluée **dans le modè
 - **[V]** Ces deux canaux sont en HTTP sans TLS et traversent le réseau `siem-lab`, où se trouve le conteneur `attacker` avec les capacités par défaut de Docker (dont `NET_RAW`, nécessaire à `nmap -sS`).
 - **[H]** Une usurpation ARP sur le pont Docker permettrait à l'attaquant d'intercepter le jeton de l'agent ou le mot de passe de rejeu, puis d'injecter de faux logs ou de piloter l'agent (le contrôle d'adresse source de l'agent ne protège pas d'une usurpation d'IP au niveau 2). **Non démontré** ; à tester dans le lab.
 - **Piste :** mTLS avec la CA du lab existante (`certs-init`) pour SOAR ↔ agent et rejeu → Vector. P0-2.
+- **Statut (lot 3, 2026-12-16) :** traité. Agent en HTTPS à certificat client obligatoire (identité `siem-soar`), rejeu en HTTPS. Vérifié dans le lab : sans certificat client, l'agent rompt la poignée de main (alerte TLS « certificate required ») et ne répond plus en HTTP. L'hypothèse d'interception par usurpation ARP **n'a pas été testée** ; elle est désormais sans objet pour ces deux canaux, chiffrés. Restent en clair : syslog du lab (DEBT-11) et l'API SOAR :9102 (DEBT-12).
 
 #### SEC-03 — Comptes NATS trop larges · Moyenne · [V]
 
@@ -145,6 +146,7 @@ Gravité : **Critique / Élevée / Moyenne / Faible**, évaluée **dans le modè
 #### SEC-04 — NATS non chiffré · Moyenne · [V] (limite documentée)
 
 - Documenté dans le README (« Limites connues »). NATS n'écoute que sur le réseau backend et `127.0.0.1`. La CA du lab permettrait TLS sans nouvelle brique. P0-2.
+- **Statut (lot 3, 2026-12-16) :** traité. TLS 1.3 et certificat client exigé pour tous les clients (`verify: true`), mot de passe conservé ; contrôlé par `check_phase7.ps1`.
 
 #### SEC-05 — Compte `admin` OpenSearch partagé ; Dashboards en HTTP · Moyenne · [V] (limite documentée)
 

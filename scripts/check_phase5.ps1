@@ -25,6 +25,7 @@ $mailBefore = (Get-Mailpit 'messages?limit=1').total
 
 # --- 1. Rafales d'alertes ------------------------------------------------------
 Push-Location engine; & cargo build -q --release -p siemctl 2>&1 | Out-Null; $siemctl = (Resolve-Path 'target\release\siemctl.exe').Path; Pop-Location
+& (Join-Path $PSScriptRoot 'export_ca.ps1') | Out-Null   # CA du lab pour le rejeu HTTPS (lot 3)
 Write-Host '> rejeu CloudTrail (StopLogging + DeleteTrail depuis 203.0.113.77), deux fois de suite'
 & $siemctl replay --source cloudtrail tests\samples\cloudtrail\disable_logging.json | Out-Null
 Start-Sleep -Seconds 3

@@ -20,6 +20,7 @@ function Invoke-OsSearch($index, $body) {
 Write-Host '> compilation de siemctl (première fois : ~1 min)'
 Push-Location engine
 & cargo build -q --release -p siemctl 2>&1 | Out-Null
+& (Join-Path $PSScriptRoot 'export_ca.ps1') | Out-Null   # CA du lab pour le rejeu HTTPS (lot 3)
 $siemctl = (Resolve-Path 'target\release\siemctl.exe').Path
 Pop-Location
 if (-not (Test-Path 'datasets\otrf\psh_lsass_memory_dump_comsvcs.json')) { ./scripts/fetch_datasets.ps1 }

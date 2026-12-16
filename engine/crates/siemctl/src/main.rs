@@ -35,8 +35,12 @@ enum Command {
         #[arg(required = true)]
         files: Vec<PathBuf>,
         /// Adresse de l'entrée de rejeu de Vector.
-        #[arg(long, env = "REPLAY_URL", default_value = "http://127.0.0.1:8080")]
+        #[arg(long, env = "REPLAY_URL", default_value = "https://127.0.0.1:8080")]
         url: String,
+        /// Certificat de la CA du lab (par défaut : lab-ca.crt dans le dossier
+        /// courant ou un dossier parent ; voir scripts/export_ca.ps1).
+        #[arg(long, env = "SIEM_CA_FILE")]
+        ca_file: Option<PathBuf>,
         #[arg(long, env = "REPLAY_USER", default_value = "replay")]
         user: String,
         /// Nom du dataset (par défaut : nom du fichier).
@@ -116,17 +120,33 @@ async fn main() -> Result<()> {
             source,
             files,
             url,
+            ca_file,
             user,
             dataset,
             batch,
             rate,
         } => {
             let password = env_value("REPLAY_PASSWORD")?;
+            let ca_pem = if url.starts_with("https://") {
+                let path = match ca_file {
+                    Some(p) => p,
+                    None => find_upwards("lab-ca.crt").context(
+                        "CA du lab introuvable : lancer ./scripts/export_ca.ps1 (crée lab-ca.crt) ou passer --ca-file",
+                    )?,
+                };
+                Some(
+                    std::fs::read(&path)
+                        .with_context(|| format!("lecture de {}", path.display()))?,
+                )
+            } else {
+                None
+            };
             let opts = replay::ReplayOptions {
                 url: &url,
                 source: source.path(),
                 user: &user,
                 password: &password,
+                ca_pem: ca_pem.as_deref(),
                 batch,
                 rate,
             };
@@ -188,6 +208,20 @@ fn env_value(name: &str) -> Result<String> {
         }
         if !dir.pop() {
             bail!("{name} introuvable (ni dans l'environnement, ni dans un .env)");
+        }
+    }
+}
+
+/// Premier fichier `name` trouvé dans le dossier courant ou un dossier parent.
+fn find_upwards(name: &str) -> Option<PathBuf> {
+    let mut dir = std::env::current_dir().ok()?;
+    loop {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        if !dir.pop() {
+            return None;
         }
     }
 }

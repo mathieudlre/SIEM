@@ -47,6 +47,7 @@ docker compose exec -T attacker nmap -sS -Pn -T4 -p 1-200 victim-linux 2>$null |
 
 # --- 2. Rejeu --------------------------------------------------------------------
 Push-Location engine; & cargo build -q --release -p siemctl 2>&1 | Out-Null; $siemctl = (Resolve-Path 'target\release\siemctl.exe').Path; Pop-Location
+& (Join-Path $PSScriptRoot 'export_ca.ps1') | Out-Null   # CA du lab pour le rejeu HTTPS (lot 3)
 Write-Host '> rejeu : bruteforce Windows depuis 203.0.113.77 (IOC local), PowerShell vers 198.51.100.23, AWS, M365'
 & $siemctl replay --source windows tests\samples\windows\logon_bruteforce.json tests\samples\windows\powershell_encoded.json | Select-String 'total'
 & $siemctl replay --source cloudtrail tests\samples\cloudtrail\disable_logging.json | Select-String 'total'

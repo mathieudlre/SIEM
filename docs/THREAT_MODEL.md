@@ -176,8 +176,8 @@ Colonnes : menace, protection **existante** (vérifiée), **manque** et lot qui 
 
 | Test | Lot | Résultat attendu |
 |---|---|---|
-| Requête à l'agent sans certificat client depuis `attacker` | 3 | Refusée au niveau TLS |
-| Tentative ARP spoofing depuis `attacker` pour lire le jeton (avant / après mTLS) | 3 | Avant : à constater ; après : aucun secret lisible |
+| Requête à l'agent sans certificat client depuis `attacker` | 3 | Refusée au niveau TLS — **constaté au lot 3** (alerte TLS « certificate required », `check_phase6.ps1`) |
+| Tentative ARP spoofing depuis `attacker` pour lire le jeton (avant / après mTLS) | 3 | Avant : à constater ; après : aucun secret lisible — **non réalisé** au lot 3 ; les deux canaux visés sont désormais chiffrés |
 | Vector tente `stream delete EVENTS` | 1 | Refusé par NATS |
 | Analyste `viewer` tente d'approuver | 4 | 403 |
 | Même utilisateur donne deux approbations à `isolate_host` | 4 | Refusé |

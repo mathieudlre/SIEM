@@ -10,16 +10,22 @@ publish.workspace = true
 [dependencies]
 tokio.workspace = true
 serde.workspace = true
-siem-auth.workspace = true
+siem-auth = { workspace = true, features = ["tls"] }
 serde_json.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 axum = "0.8.9"
+# Serveur HTTPS à certificat client obligatoire (ADR-0007)
+tokio-rustls = "0.26.6"
+hyper = { version = "1.13.1", features = ["server", "http1"] }
+hyper-util = { version = "0.1.22", features = ["tokio"] }
+tower = { version = "0.5.3", features = ["util"] }
 
 [dev-dependencies]
-tower = { version = "0.5.3", features = ["util"] }
 http-body-util = "0.1.5"
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
+reqwest.workspace = true
 
 [lints]
 workspace = true

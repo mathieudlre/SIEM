@@ -101,6 +101,8 @@ pub struct ReplayOptions<'a> {
     pub source: &'a str,
     pub user: &'a str,
     pub password: &'a str,
+    /// CA du lab (PEM) : seule autorité reconnue pour le certificat de Vector
+    pub ca_pem: Option<&'a [u8]>,
     pub batch: usize,
     /// Événements par seconde (0 = sans limite).
     pub rate: u32,
@@ -112,9 +114,12 @@ pub async fn send(
     dataset: &str,
     opts: &ReplayOptions<'_>,
 ) -> Result<usize> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()?;
+    let mut builder = reqwest::Client::builder().timeout(Duration::from_secs(30));
+    if let Some(pem) = opts.ca_pem {
+        builder = builder
+            .tls_certs_only([reqwest::Certificate::from_pem(pem).context("CA du lab illisible")?]);
+    }
+    let client = builder.build()?;
     let endpoint = format!("{}/{}", opts.url.trim_end_matches('/'), opts.source);
     let mut sent = 0;
     for chunk in events.chunks(opts.batch.max(1)) {

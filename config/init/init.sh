@@ -134,7 +134,9 @@ log "politique de snapshots '$SM' ($verb)"
 # Compte « admin » (seul autorisé à administrer JetStream). Identifiants passés par
 # l'environnement de la CLI (NATS_USER, NATS_PASSWORD), jamais en argument : un
 # argument est visible dans la liste des processus.
-export NATS_URL="nats://nats:4222" NATS_USER="admin" NATS_PASSWORD="${NATS_ADMIN_PASSWORD:?NATS_ADMIN_PASSWORD manquant (voir .env)}"
+# TLS mutuel (lot 3) : certificat client de siem-init (/certs, sous-dossier admin/)
+export NATS_CA=/certs/ca.crt NATS_CERT=/certs/admin.crt NATS_KEY=/certs/admin.key
+export NATS_URL="tls://nats:4222" NATS_USER="admin" NATS_PASSWORD="${NATS_ADMIN_PASSWORD:?NATS_ADMIN_PASSWORD manquant (voir .env)}"
 NATS="nats"
 # Options figées à la création (stockage, rétention, réplicas)
 CREATE_ONLY_OPTS="--storage file --retention limits --replicas 1"

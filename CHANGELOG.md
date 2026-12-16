@@ -5,6 +5,25 @@ Les phases 0 à 7 ont été reconstituées à partir de l'historique Git.
 
 ## [Non publié]
 
+### Lot 3 — TLS mutuel interne
+#### Sécurité
+- **NATS en TLS mutuel** : TLS 1.3, certificat client signé par la CA du lab **exigé** pour toute connexion (`verify: true`), en plus du mot de passe de chaque compte. Vector, moteur, notificateur, SOAR et `siem-init` présentent chacun leur certificat.
+- **SOAR → `lab-agent` en HTTPS à certificat client obligatoire** : l'agent n'accepte que l'identité `siem-soar` (nom dans le `subjectAltName`), puis vérifie toujours le jeton et l'adresse source. Sans certificat, la connexion est rompue pendant la poignée de main ; un certificat du lab au nom d'un autre service est refusé. Le SOAR refuse une URL d'agent qui n'est pas en `https://` et ne reconnaît que la CA du lab.
+- **Entrée de rejeu Vector en HTTPS** (mot de passe Basic conservé) : `siemctl replay` et `simulate_attacks.sh` vérifient le certificat de Vector.
+
+#### Ajouté
+- `certs-init` émet les certificats serveur (`nats`, `vector`, `lab-agent`) et client (`vector`, `siem-engine`, `siem-notify`, `siem-soar`) ; chaque service ne monte que son sous-dossier du volume `certs`.
+- `siem-auth` : fonctionnalités `tls` (serveur rustls à certificat client obligatoire, contrôle d'identité) et `nats` (connexion TLS des services, installation du fournisseur cryptographique).
+- `scripts/export_ca.ps1` : exporte le certificat public de la CA (`lab-ca.crt`) pour `siemctl` ; option `--ca-file` / `SIEM_CA_FILE`.
+- Tests : poignée de main mTLS en mémoire (sans certificat, autre CA, autre identité), test HTTPS de bout en bout de `lab-agent`, URL d'agent en HTTP refusée, configuration TLS NATS ; étape « TLS mutuel exigé » dans `check_phase7.ps1` ; `check_phase6.ps1` vérifie que l'attaquant est refusé au niveau TLS.
+
+#### Modifié
+- `check_phase1.ps1` interroge NATS avec la CLI de `siem-init` (certificat client) au lieu de l'image `nats-box`.
+- Mise à jour : toute la pile doit être mise à jour en une fois (NATS refuse les clients en clair) ; voir `docs/DEPLOYMENT.md`.
+
+#### Limites
+- Syslog du lab, API SOAR :9102 : toujours en clair (DEBT-11, DEBT-12). Certificats relus au redémarrage seulement (DEBT-13). Test d'usurpation ARP non réalisé.
+
 ### Lot 2 — Sauvegardes et alertes d'exploitation
 #### Ajouté
 - **Sauvegardes OpenSearch** : volume `snapshots` (préparé par le nouveau service one-shot `storage-init`), `path.repo`, dépôt `siem-backups` et politique Snapshot Management `siem-daily` créés par `siem-init` (index `siem-*`, chaque nuit, 14 jours ; réglables par `SNAPSHOT_CRON`, `SNAPSHOT_MAX_AGE`, `SNAPSHOT_MAX_COUNT`).
