@@ -106,8 +106,16 @@ Test-Step 'auditd : ligne de commande reconstituée (hex décodé)' {
 }
 
 Test-Step 'NATS : sujets du stream EVENTS' {
-    $subjects = docker run --rm --network siem-backend -e P=$enginePw natsio/nats-box:0.20.2 `
-        sh -c 'nats --server nats://nats:4222 --user engine --password "$P" stream subjects EVENTS --json' 2>$null | ConvertFrom-Json
+    # CLI nats de l'image siem-lab/init, avec le certificat client de siem-init (TLS
+    # mutuel, lot 3) ; le mot de passe passe par l'environnement, pas en argument.
+    $env:SIEM_CHECK_NATS_PW = $enginePw
+    try {
+        $subjects = docker compose run --rm --no-deps -T -e NATS_URL=tls://nats:4222 -e NATS_CA=/certs/ca.crt `
+            -e NATS_CERT=/certs/admin.crt -e NATS_KEY=/certs/admin.key -e NATS_USER=engine `
+            -e NATS_PASSWORD=$env:SIEM_CHECK_NATS_PW --entrypoint nats siem-init stream subjects EVENTS --json 2>$null |
+            ConvertFrom-Json
+    }
+    finally { Remove-Item Env:SIEM_CHECK_NATS_PW -ErrorAction SilentlyContinue }
     $names = $subjects.PSObject.Properties.Name
     if (-not ($names -contains 'events.system' -and $names -contains 'events.auditd')) { throw "sujets : $($names -join ', ')" }
     ($subjects.PSObject.Properties | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ', '

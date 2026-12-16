@@ -110,7 +110,7 @@ Test-Step 'Moindre privilège : chaque service limité à ses index' {
 function Invoke-NatsAs($user, $password, [string[]]$natsArgs) {
     $env:SIEM_CHECK_NATS_PW = $password
     try {
-        $out = docker compose run --rm --no-deps -T -e NATS_URL=nats://nats:4222 -e NATS_USER=$user `
+        $out = docker compose run --rm --no-deps -T -e NATS_URL=tls://nats:4222 -e NATS_CA=/certs/ca.crt -e NATS_CERT=/certs/admin.crt -e NATS_KEY=/certs/admin.key -e NATS_USER=$user `
             -e NATS_PASSWORD=$env:SIEM_CHECK_NATS_PW --entrypoint nats siem-init --timeout 3s @natsArgs 2>&1
     } finally { Remove-Item env:SIEM_CHECK_NATS_PW }
     ($out | Select-Object -Last 1) -as [string]
@@ -130,6 +130,25 @@ Test-Step 'NATS : seul « admin » administre JetStream' {
         "$($t[4]) : $(if ($answered) { 'autorisé' } else { 'refusé' })"
     }
     $res -join ' ; '
+}
+
+# --- 3 ter. TLS interne (lot 3, ADR-0007) ------------------------------------------------
+Test-Step 'NATS : TLS mutuel exigé (clients chiffrés, certificat obligatoire)' {
+    # Tous les clients connectés sont en TLS (monitoring NATS, port local 8222)
+    $conns = (Invoke-RestMethod 'http://127.0.0.1:8222/connz?auth=true').connections
+    if (-not $conns) { throw 'aucune connexion NATS' }
+    $plain = @($conns | Where-Object { -not $_.tls_version })
+    if ($plain) { throw "client(s) en clair : $(($plain | ForEach-Object { $_.name }) -join ', ')" }
+    # Bon mot de passe admin, CA du lab, mais SANS certificat client : refusé
+    $env:SIEM_CHECK_NATS_PW = Get-EnvValue 'NATS_ADMIN_PASSWORD'
+    try {
+        $out = docker compose run --rm --no-deps -T -e NATS_URL=tls://nats:4222 -e NATS_CA=/certs/ca.crt -e NATS_USER=admin `
+            -e NATS_PASSWORD=$env:SIEM_CHECK_NATS_PW --entrypoint nats siem-init --timeout 3s stream ls -n 2>&1
+    } finally { Remove-Item env:SIEM_CHECK_NATS_PW }
+    $out = ($out -join ' ')
+    if ($out -notmatch 'certificate required') { throw "réponse inattendue sans certificat client : $out" }
+    $names = ($conns | ForEach-Object { "$($_.name) ($($_.tls_version))" }) -join ', '
+    "en TLS : $names ; admin sans certificat client : refusé"
 }
 
 # --- 4. Conteneurs durcis ------------------------------------------------------------------

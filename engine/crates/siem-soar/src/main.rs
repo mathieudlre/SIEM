@@ -66,10 +66,17 @@ async fn main() -> Result<()> {
 
     let max_mode = playbook::Mode::parse(&env_or("SOAR_MAX_MODE", "dry-run"))?;
     let rules_root = PathBuf::from(env_or("SIEM_RULES_ROOT", "/etc/siem/rules"));
-    // SOAR_AGENTS : nom=url séparés par des virgules (victim-linux=http://victim-linux:7070)
+    // SOAR_AGENTS : nom=url séparés par des virgules (victim-linux=https://victim-linux:7070)
     let agent_token = secret("LAB_AGENT_TOKEN")?;
+    // Identité TLS du SOAR auprès des agents (ADR-0007)
+    let tls_dir = env_or("SOAR_TLS_DIR", "/etc/siem/tls");
+    let agent_tls = backends::AgentTls::from_files(
+        &format!("{tls_dir}/ca.crt"),
+        &format!("{tls_dir}/client.crt"),
+        &format!("{tls_dir}/client.key"),
+    )?;
     let mut agents = HashMap::new();
-    for spec in env_or("SOAR_AGENTS", "victim-linux=http://victim-linux:7070")
+    for spec in env_or("SOAR_AGENTS", "victim-linux=https://victim-linux:7070")
         .split(',')
         .filter(|s| !s.trim().is_empty())
     {
@@ -78,7 +85,7 @@ async fn main() -> Result<()> {
             .context("SOAR_AGENTS : format nom=url")?;
         agents.insert(
             name.trim().to_owned(),
-            backends::Agent::new(url.trim(), &agent_token)?,
+            backends::Agent::new(url.trim(), &agent_token, &agent_tls)?,
         );
     }
     let names = playbook::rule_names(&rules_root.join("sigma"))?;
@@ -130,10 +137,13 @@ async fn main() -> Result<()> {
         }
     });
 
-    let client = async_nats::ConnectOptions::new()
-        .name("siem-soar")
-        .user_and_password(env_or("NATS_USER", "soar"), secret("NATS_PASSWORD")?)
-        .retry_on_initial_connect()
+    let (nats_opts, nats_tls) = siem_auth::nats::connect_options(
+        "siem-soar",
+        env_or("NATS_USER", "soar"),
+        secret("NATS_PASSWORD")?,
+    )?;
+    info!(tls = nats_tls, "connexion à NATS");
+    let client = nats_opts
         .connect(env_or("NATS_URL", "nats://nats:4222"))
         .await?;
     let stream = jetstream::new(client)

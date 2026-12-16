@@ -109,7 +109,26 @@ impl Store {
     }
 }
 
-/// Client d'un lab-agent (http://<hôte>:7070), authentifié par jeton.
+/// Identité TLS du SOAR auprès des agents (ADR-0007) : CA du lab et certificat
+/// client `siem-soar`, en PEM.
+pub struct AgentTls {
+    pub ca_pem: Vec<u8>,
+    pub cert_pem: Vec<u8>,
+    pub key_pem: Vec<u8>,
+}
+
+impl AgentTls {
+    pub fn from_files(ca: &str, cert: &str, key: &str) -> Result<Self> {
+        let read = |p: &str| std::fs::read(p).with_context(|| format!("lecture de {p}"));
+        Ok(AgentTls {
+            ca_pem: read(ca)?,
+            cert_pem: read(cert)?,
+            key_pem: read(key)?,
+        })
+    }
+}
+
+/// Client d'un lab-agent (https://<hôte>:7070) : TLS mutuel ET jeton.
 pub struct Agent {
     http: reqwest::Client,
     base: String,
@@ -117,15 +136,36 @@ pub struct Agent {
 }
 
 impl Agent {
-    pub fn new(base: &str, token: &str) -> Result<Self> {
+    /// HTTPS obligatoire ; seule la CA du lab est reconnue (pas les autorités
+    /// publiques) ; le SOAR présente son certificat client.
+    pub fn new(base: &str, token: &str, tls: &AgentTls) -> Result<Self> {
+        if !base.starts_with("https://") {
+            bail!("agent {base} : HTTPS obligatoire (ADR-0007)");
+        }
+        let mut identity = tls.cert_pem.clone();
+        identity.push(b'\n');
+        identity.extend_from_slice(&tls.key_pem);
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(15))
+            .https_only(true)
+            .tls_certs_only([
+                reqwest::Certificate::from_pem(&tls.ca_pem).context("CA du lab illisible")?
+            ])
+            .identity(
+                reqwest::Identity::from_pem(&identity)
+                    .context("certificat client du SOAR illisible")?,
+            )
             .build()?;
-        Ok(Agent {
+        Ok(Self::with_client(base, token, http))
+    }
+
+    /// Client HTTP fourni (tests contre un faux agent en HTTP)
+    pub fn with_client(base: &str, token: &str, http: reqwest::Client) -> Self {
+        Agent {
             http,
             base: base.trim_end_matches('/').into(),
             token: token.into(),
-        })
+        }
     }
 
     async fn post(&self, endpoint: &str, body: &Value) -> Result<Value> {
@@ -210,13 +250,31 @@ mod tests {
             )
             .mount(&agent)
             .await;
-        let a = Agent::new(&agent.uri(), "jeton-de-test-0123456789").unwrap();
+        let a = Agent::with_client(
+            &agent.uri(),
+            "jeton-de-test-0123456789",
+            reqwest::Client::new(),
+        );
         let (detail, rollback) = a
             .execute(ActionKind::BlockIp, "203.0.113.77", Some(600))
             .await
             .unwrap();
         assert_eq!(detail, "bloquée");
         assert_eq!(a.rollback(&rollback).await.unwrap(), "débloquée");
+    }
+
+    #[test]
+    fn agents_are_reached_over_https_only() {
+        let tls = AgentTls {
+            ca_pem: vec![],
+            cert_pem: vec![],
+            key_pem: vec![],
+        };
+        let err = Agent::new("http://victim-linux:7070", "t", &tls)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(err.contains("HTTPS obligatoire"), "{err}");
     }
 
     #[tokio::test]
@@ -229,7 +287,7 @@ mod tests {
             )
             .mount(&agent)
             .await;
-        let a = Agent::new(&agent.uri(), "t").unwrap();
+        let a = Agent::with_client(&agent.uri(), "t", reqwest::Client::new());
         let err = a
             .execute(ActionKind::BlockIp, "172.19.0.4", None)
             .await

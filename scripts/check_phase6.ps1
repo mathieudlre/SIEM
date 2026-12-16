@@ -219,11 +219,23 @@ try {
         if ($e2.code -ne 403) { throw "sans X-SIEM-Request : HTTP $($e2.code)" }
         'sans jeton : 401 ; POST sans en-tête X-SIEM-Request : 403'
     }
-    Test-Step 'Agent : refuse les ordres venant de l''attaquant' {
-        $out = docker compose exec -T attacker sh -c "wget -qO- --header 'Authorization: Bearer devine-moi' --post-data '{}' http://victim-linux:7070/v1/release 2>&1" 2>$null
-        $out = $out -join ' '
-        if ($out -notmatch '401|403') { throw "réponse inattendue : $out" }
-        "réponse de l'agent : $(([regex]::Match($out, 'HTTP/\S+ \d{3}[^\r\n]*')).Value)"
+    Test-Step 'Agent : refuse les ordres venant de l''attaquant (TLS mutuel)' {
+        # L'attaquant n'a pas de certificat client de la CA du lab : la connexion doit
+        # être refusée pendant la poignée de main TLS, avant toute réponse HTTP.
+        # (-k : l'attaquant ne vérifie pas le serveur, ce qui ne l'aide pas.)
+        # Script passé sur l'entrée standard : Windows PowerShell 5.1 retire les
+        # guillemets doubles des arguments des commandes natives.
+        $sh = @'
+curl -sk -o /dev/null -w 'http=%{http_code}' -H 'Authorization: Bearer devine-moi' -d '{}' https://victim-linux:7070/v1/release; echo " exit=$?"
+curl -s -o /dev/null -w 'http=%{http_code}' http://victim-linux:7070/v1/status; echo " exit=$?"
+'@
+        $out = @($sh.Replace("`r", '') | docker compose exec -T attacker sh 2>$null)
+        if ($out.Count -lt 2) { throw "sortie inattendue : $($out -join ' | ')" }
+        # HTTPS sans certificat client : aucune réponse HTTP, curl en échec
+        if ($out[0] -notmatch 'http=000' -or $out[0] -match 'exit=0\b') { throw "HTTPS : $($out[0])" }
+        # En clair, l'agent ne répond plus du tout en HTTP
+        if ($out[1] -notmatch 'http=000') { throw "HTTP en clair : $($out[1])" }
+        "HTTPS sans certificat client : connexion refusée ($($out[0])) ; HTTP en clair : aucune réponse ($($out[1]))"
     }
 }
 finally {

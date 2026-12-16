@@ -182,10 +182,18 @@ services:
     volumes:
       - ./config/nats/nats-server.conf:/etc/nats/nats-server.conf:ro
       - nats-data:/data
+      - type: volume                  # certificat serveur NATS + CA (lot 3, mTLS)
+        source: certs
+        target: /etc/nats/tls
+        read_only: true
+        volume: { subpath: nats }
     ports:
       - "127.0.0.1:4222:4222"   # clients (moteur Rust lancé hors Docker pendant le dev)
       - "127.0.0.1:8222:8222"   # monitoring HTTP
     networks: [siem]
+    depends_on:
+      certs-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- 'http://localhost:8222/healthz?js-enabled-only=true' | grep -q ok"]
       interval: 10s
@@ -251,6 +259,11 @@ services:
     volumes:
       - *lab-ca
       - ./collectors/vector:/etc/vector:ro
+      - type: volume                  # rejeu HTTPS + client NATS (lot 3, mTLS)
+        source: certs
+        target: /etc/siem/tls
+        read_only: true
+        volume: { subpath: vector }
       - vector-data:/var/lib/vector         # buffers disque des sorties
       - firewall-logs:/var/log/lab-firewall:ro
       - suricata-logs:/var/log/suricata:ro
@@ -281,8 +294,11 @@ services:
     container_name: siem-engine
     <<: *hardened
     environment:
-      - NATS_URL=nats://nats:4222
+      - NATS_URL=tls://nats:4222        # TLS mutuel (lot 3, ADR-0007)
       - NATS_USER=engine
+      - NATS_CA_FILE=/etc/siem/tls/ca.crt
+      - NATS_CERT_FILE=/etc/siem/tls/client.crt
+      - NATS_KEY_FILE=/etc/siem/tls/client.key
       - NATS_PASSWORD_FILE=/run/secrets/nats_engine_password
       - OPENSEARCH_URL=https://opensearch:9200
       - OPENSEARCH_USER=siem-engine      # compte dédié : écrit siem-alerts-* et siem-health-*
@@ -303,6 +319,11 @@ services:
       - otx_api_key
       - misp_api_key
     volumes:
+      - type: volume                  # certificat client NATS (lot 3, mTLS)
+        source: certs
+        target: /etc/siem/tls
+        read_only: true
+        volume: { subpath: engine }
       - *lab-ca
       - ./rules:/etc/siem/rules:ro         # règles modifiables sans reconstruire l'image
     mem_limit: 256m
@@ -333,8 +354,11 @@ services:
     container_name: siem-notify
     <<: *hardened
     environment:
-      - NATS_URL=nats://nats:4222
+      - NATS_URL=tls://nats:4222        # TLS mutuel (lot 3, ADR-0007)
       - NATS_USER=notifier
+      - NATS_CA_FILE=/etc/siem/tls/ca.crt
+      - NATS_CERT_FILE=/etc/siem/tls/client.crt
+      - NATS_KEY_FILE=/etc/siem/tls/client.key
       - NATS_PASSWORD_FILE=/run/secrets/nats_notifier_password
       - DISCORD_WEBHOOK_URL_FILE=/run/secrets/discord_webhook_url   # vide = journal seulement
       - SMTP_URL=${SMTP_URL:-smtp://mailpit:1025}
@@ -353,6 +377,12 @@ services:
     secrets:
       - nats_notifier_password
       - discord_webhook_url
+    volumes:
+      - type: volume                  # certificat client NATS (lot 3, mTLS)
+        source: certs
+        target: /etc/siem/tls
+        read_only: true
+        volume: { subpath: notify }
     mem_limit: 64m
     ports:
       - "127.0.0.1:9101:9101"   # métriques Prometheus du notificateur
@@ -381,8 +411,11 @@ services:
     container_name: siem-soar
     <<: *hardened
     environment:
-      - NATS_URL=nats://nats:4222
+      - NATS_URL=tls://nats:4222        # TLS mutuel (lot 3, ADR-0007)
       - NATS_USER=soar
+      - NATS_CA_FILE=/etc/siem/tls/ca.crt
+      - NATS_CERT_FILE=/etc/siem/tls/client.crt
+      - NATS_KEY_FILE=/etc/siem/tls/client.key
       - NATS_PASSWORD_FILE=/run/secrets/nats_soar_password
       - OPENSEARCH_URL=https://opensearch:9200
       - OPENSEARCH_USER=siem-soar         # compte dédié : index siem-soar-actions seulement
@@ -392,7 +425,8 @@ services:
       - SOAR_MAX_MODE=${SOAR_MAX_MODE:-dry-run}
       - SOAR_APPROVAL_TTL_SECS=${SOAR_APPROVAL_TTL_SECS:-3600}
       # Agents de réponse joignables : UNIQUEMENT des machines du lab
-      - SOAR_AGENTS=victim-linux=http://victim-linux:7070
+      - SOAR_AGENTS=victim-linux=https://victim-linux:7070
+      - SOAR_TLS_DIR=/etc/siem/tls            # identité « siem-soar » auprès des agents
       - LAB_AGENT_TOKEN_FILE=/run/secrets/lab_agent_token
       - SOAR_API_TOKEN_FILE=/run/secrets/soar_api_token
       - SIEM_RULES_ROOT=/etc/siem/rules
@@ -406,6 +440,11 @@ services:
       - lab_agent_token
       - soar_api_token
     volumes:
+      - type: volume                  # certificat client NATS (lot 3, mTLS)
+        source: certs
+        target: /etc/siem/tls
+        read_only: true
+        volume: { subpath: soar }       # client NATS + client de lab-agent (siem-soar)
       - *lab-ca
       - ./rules:/etc/siem/rules:ro
       - ./playbooks:/etc/siem/playbooks:ro
@@ -499,10 +538,17 @@ services:
       - LAB_VICTIM_PASSWORD=${LAB_VICTIM_PASSWORD:?définir LAB_VICTIM_PASSWORD dans .env}
       - LAB_AGENT_TOKEN_FILE=/run/secrets/lab_agent_token
       - LAB_AGENT_ALLOWED_HOSTS=siem-soar          # seul client accepté
+      - LAB_AGENT_CLIENT_NAME=siem-soar            # identité exigée du certificat client (lot 3)
       - LAB_AGENT_PROTECTED_HOSTS=vector,siem-soar # jamais bloqués
       - LAB_AGENT_LOG_COLLECTORS=vector            # restent joignables en quarantaine
     secrets:
       - lab_agent_token
+    volumes:
+      - type: volume                  # API HTTPS de lab-agent (lot 3, mTLS)
+        source: certs
+        target: /etc/siem/tls
+        read_only: true
+        volume: { subpath: lab-agent }
     labels:
       siem.lab: "true"        # cible autorisée pour les actions SOAR (phase 6)
     mem_limit: 128m

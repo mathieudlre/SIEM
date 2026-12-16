@@ -1,7 +1,7 @@
 //! lab-agent : agent de réponse installé sur victim-linux, comme un EDR.
 //!
-//! API HTTP (port 7070), appelée uniquement par le SOAR :
-//!   POST /v1/block-ip        {"ip": "...", "duration_secs": 3600}
+//! API HTTPS (port 7070), appelée uniquement par le SOAR :
+//!   POST /v1/block-ip        {"ip": "...", "durationsecs": 3600}
 //!   POST /v1/unblock-ip      {"ip": "..."}
 //!   POST /v1/disable-account {"user": "..."}
 //!   POST /v1/enable-account  {"user": "..."}
@@ -9,13 +9,18 @@
 //!   POST /v1/release         {}
 //!   GET  /v1/status
 //!
-//! Double contrôle d'accès : jeton (Authorization: Bearer) ET adresse source
-//! (seuls les hôtes de LAB_AGENT_ALLOWED_HOSTS, en pratique siem-soar). Cibles
-//! protégées : on ne bloque jamais l'infrastructure du SIEM, on ne verrouille
+//! Triple contrôle d'accès (ADR-0007) :
+//!   1. HTTPS à certificat client OBLIGATOIRE, signé par la CA du lab et portant
+//!      l'identité LAB_AGENT_CLIENT_NAME (siem-soar) dans son subjectAltName ;
+//!   2. jeton (Authorization: Bearer) ;
+//!   3. adresse source (seuls les hôtes de LAB_AGENT_ALLOWED_HOSTS, en pratique siem-soar).
+//!
+//! Cibles protégées : on ne bloque jamais l'infrastructure du SIEM, on ne verrouille
 //! jamais root. Chaque action est écrite dans le syslog de l'hôte.
 
 mod ops;
 
+use anyhow::Context;
 use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
@@ -28,6 +33,8 @@ use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tokio_rustls::rustls;
+use tower::ServiceExt;
 use tracing::{info, warn};
 
 /// Comptes jamais verrouillables
@@ -456,15 +463,73 @@ async fn main() -> anyhow::Result<()> {
         disabled: Mutex::new(BTreeSet::new()),
         journal: Mutex::new(vec![]),
     });
-    let addr = SocketAddr::from(([0, 0, 0, 0], ops::AGENT_PORT));
-    info!(%addr, "lab-agent à l'écoute");
-    let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(
-        listener,
-        router(state).into_make_service_with_connect_info::<SocketAddr>(),
+    let tls_dir = std::env::var("LAB_AGENT_TLS_DIR").unwrap_or_else(|_| "/etc/siem/tls".into());
+    let tls_dir = std::path::Path::new(&tls_dir);
+    let tls = siem_auth::tls::server_config_from_files(
+        &tls_dir.join("ca.crt"),
+        &tls_dir.join("server.crt"),
+        &tls_dir.join("server.key"),
     )
-    .await?;
+    .context("configuration TLS de l'agent")?;
+    let client_name = std::env::var("LAB_AGENT_CLIENT_NAME").unwrap_or_else(|_| "siem-soar".into());
+    let addr = SocketAddr::from(([0, 0, 0, 0], ops::AGENT_PORT));
+    info!(%addr, client = %client_name, "lab-agent à l'écoute (HTTPS, certificat client obligatoire)");
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    serve_mtls(listener, router(state), Arc::new(tls), client_name).await;
     Ok(())
+}
+
+/// Sert `app` en HTTPS : chaque connexion doit présenter un certificat client de
+/// la CA du lab portant l'identité `client_name`, sinon elle est fermée avant
+/// toute lecture de requête (le jeton n'est jamais exposé ni testé).
+async fn serve_mtls(
+    listener: tokio::net::TcpListener,
+    app: Router,
+    tls: Arc<rustls::ServerConfig>,
+    client_name: String,
+) {
+    let acceptor = tokio_rustls::TlsAcceptor::from(tls);
+    loop {
+        let (tcp, peer) = match listener.accept().await {
+            Ok(c) => c,
+            Err(e) => {
+                warn!("accept : {e}");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+        };
+        let (acceptor, app, client_name) = (acceptor.clone(), app.clone(), client_name.clone());
+        tokio::spawn(async move {
+            let stream =
+                match tokio::time::timeout(Duration::from_secs(10), acceptor.accept(tcp)).await {
+                    Ok(Ok(s)) => s,
+                    Ok(Err(e)) => {
+                        warn!(%peer, "connexion TLS refusée : {e}");
+                        return;
+                    }
+                    Err(_) => {
+                        warn!(%peer, "connexion TLS refusée : délai dépassé");
+                        return;
+                    }
+                };
+            if !siem_auth::tls::peer_is(stream.get_ref().1.peer_certificates(), &client_name) {
+                warn!(%peer, expected = %client_name, "certificat client refusé : identité inattendue");
+                return;
+            }
+            let svc = hyper::service::service_fn(
+                move |mut req: hyper::Request<hyper::body::Incoming>| {
+                    req.extensions_mut().insert(ConnectInfo(peer));
+                    app.clone().oneshot(req)
+                },
+            );
+            if let Err(e) = hyper::server::conn::http1::Builder::new()
+                .serve_connection(hyper_util::rt::TokioIo::new(stream), svc)
+                .await
+            {
+                warn!(%peer, "connexion HTTP : {e}");
+            }
+        });
+    }
 }
 
 #[cfg(test)]
@@ -473,11 +538,14 @@ mod tests {
     use axum::body::Body;
     use axum::http::Request;
     use http_body_util::BodyExt;
-    use tower::ServiceExt;
 
     const TOKEN: &str = "jeton-de-test-suffisamment-long";
 
     fn state() -> Shared {
+        state_allowing("172.19.0.9")
+    }
+
+    pub(super) fn state_allowing(source: &str) -> Shared {
         Arc::new(AgentState {
             token: TOKEN.into(),
             allowed_hosts: vec![],
@@ -486,7 +554,7 @@ mod tests {
             execute: false,
             resolved: Mutex::new(Resolved {
                 at: Some(Instant::now()),
-                allowed: vec!["172.19.0.9".parse().unwrap()],
+                allowed: vec![source.parse().unwrap()],
                 protected: vec!["172.19.0.4".parse().unwrap()],
                 collectors: vec!["172.19.0.4".parse().unwrap()],
             }),
@@ -636,6 +704,119 @@ mod tests {
                 .await
                 .0,
             StatusCode::OK
+        );
+    }
+}
+
+#[cfg(test)]
+mod mtls_tests {
+    //! Bout en bout : vrai port TCP, vrai client HTTPS (reqwest), certificats
+    //! générés pour le test par une CA jetable.
+    use super::*;
+    use rcgen::{
+        BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
+    };
+
+    /// même jeton que l'état de test
+    const TOKEN: &str = "jeton-de-test-suffisamment-long";
+
+    struct Ca {
+        pem: String,
+        issuer: Issuer<'static, KeyPair>,
+    }
+
+    fn ca() -> Ca {
+        let mut p = CertificateParams::new(Vec::<String>::new()).unwrap();
+        p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+        let key = KeyPair::generate().unwrap();
+        let pem = p.self_signed(&key).unwrap().pem();
+        Ca {
+            pem,
+            issuer: Issuer::new(p, key),
+        }
+    }
+
+    fn leaf(ca: &Ca, dns: &str, eku: ExtendedKeyUsagePurpose) -> (String, String) {
+        let mut p = CertificateParams::new(vec![dns.to_owned()]).unwrap();
+        p.extended_key_usages = vec![eku];
+        let key = KeyPair::generate().unwrap();
+        (
+            p.signed_by(&key, &ca.issuer).unwrap().pem(),
+            key.serialize_pem(),
+        )
+    }
+
+    /// Agent HTTPS sur un port libre de 127.0.0.1 ; renvoie son URL
+    async fn agent(lab: &Ca) -> String {
+        let (crt, key) = leaf(lab, "localhost", ExtendedKeyUsagePurpose::ServerAuth);
+        let tls = siem_auth::tls::server_config(lab.pem.as_bytes(), crt.as_bytes(), key.as_bytes())
+            .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(serve_mtls(
+            listener,
+            router(super::tests::state_allowing("127.0.0.1")),
+            Arc::new(tls),
+            "siem-soar".into(),
+        ));
+        format!("https://localhost:{port}/v1/status")
+    }
+
+    fn client(lab: &Ca, identity: Option<(String, String)>) -> reqwest::Client {
+        let mut b = reqwest::Client::builder()
+            .tls_certs_only([reqwest::Certificate::from_pem(lab.pem.as_bytes()).unwrap()]);
+        if let Some((crt, key)) = identity {
+            b = b.identity(reqwest::Identity::from_pem(format!("{crt}{key}").as_bytes()).unwrap());
+        }
+        b.build().unwrap()
+    }
+
+    #[tokio::test]
+    async fn only_the_soar_certificate_reaches_the_api() {
+        let lab = ca();
+        let url = agent(&lab).await;
+        let soar = leaf(&lab, "siem-soar", ExtendedKeyUsagePurpose::ClientAuth);
+
+        // certificat de siem-soar + jeton : accepté
+        let r = client(&lab, Some(soar.clone()))
+            .get(&url)
+            .bearer_auth(TOKEN)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+        // certificat de siem-soar sans jeton : refusé par l'application
+        let r = client(&lab, Some(soar)).get(&url).send().await.unwrap();
+        assert_eq!(r.status(), 401);
+        // sans certificat client : connexion refusée, aucune réponse HTTP
+        assert!(
+            client(&lab, None)
+                .get(&url)
+                .bearer_auth(TOKEN)
+                .send()
+                .await
+                .is_err()
+        );
+        // certificat du lab, mais d'un autre service : connexion fermée
+        let engine = leaf(&lab, "siem-engine", ExtendedKeyUsagePurpose::ClientAuth);
+        assert!(
+            client(&lab, Some(engine))
+                .get(&url)
+                .bearer_auth(TOKEN)
+                .send()
+                .await
+                .is_err()
+        );
+        // certificat « siem-soar » d'une autre autorité : connexion refusée
+        let other = ca();
+        let forged = leaf(&other, "siem-soar", ExtendedKeyUsagePurpose::ClientAuth);
+        assert!(
+            client(&lab, Some(forged))
+                .get(&url)
+                .bearer_auth(TOKEN)
+                .send()
+                .await
+                .is_err()
         );
     }
 }

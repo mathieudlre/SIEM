@@ -167,10 +167,13 @@ async fn main() -> Result<()> {
         "démarrage de siem-notify (journal toujours actif)"
     );
 
-    let client = async_nats::ConnectOptions::new()
-        .name("siem-notify")
-        .user_and_password(cfg.nats_user.clone(), cfg.nats_password.clone())
-        .retry_on_initial_connect()
+    let (nats_opts, nats_tls) = siem_auth::nats::connect_options(
+        "siem-notify",
+        cfg.nats_user.clone(),
+        cfg.nats_password.clone(),
+    )?;
+    info!(tls = nats_tls, "connexion à NATS");
+    let client = nats_opts
         .connect(&cfg.nats_url)
         .await
         .context("connexion à NATS")?;

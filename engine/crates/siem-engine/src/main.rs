@@ -68,10 +68,13 @@ async fn main() -> Result<()> {
         cfg.opensearch_tls_insecure,
     )?;
 
-    let client = async_nats::ConnectOptions::new()
-        .name("siem-engine")
-        .user_and_password(cfg.nats_user.clone(), cfg.nats_password.clone())
-        .retry_on_initial_connect()
+    let (nats_opts, nats_tls) = siem_auth::nats::connect_options(
+        "siem-engine",
+        cfg.nats_user.clone(),
+        cfg.nats_password.clone(),
+    )?;
+    info!(tls = nats_tls, "connexion à NATS");
+    let client = nats_opts
         .connect(&cfg.nats_url)
         .await
         .context("connexion à NATS")?;

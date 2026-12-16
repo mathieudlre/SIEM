@@ -24,6 +24,7 @@ La suite est organisée en **lots** (audit, architecture cible et roadmap dans [
 | 0 | CI (tests, lint, Vector, cargo-deny, gitleaks, Trivy), documentation d'audit et d'architecture, ADR | ✅ |
 | 1 | Durcissement : comptes NATS minimaux, comparaison de jetons à temps constant, entrée de rejeu limitée, images épinglées par digest | ✅ |
 | 2 | Sauvegardes OpenSearch planifiées et testées, alertes d'exploitation Prometheus notifiées par `siem-notify` | ✅ |
+| 3 | TLS mutuel interne : NATS (tous les services), SOAR → agent de réponse (identité `siem-soar` exigée), entrée de rejeu en HTTPS | ✅ |
 
 ## Architecture
 
@@ -170,9 +171,15 @@ Ce scan web se repère à son User-Agent dans les logs nginx, et déclenche la s
 
 ## Sources rejouées : Windows, AWS, Microsoft 365
 
-Windows ne tourne pas dans Docker, et le cloud n'est pas dans le lab. Ces sources sont donc **rejouées** avec `siemctl replay`, qui les envoie au point d'entrée HTTP de Vector (`127.0.0.1:8080`). Ce point d'entrée est authentifié (`REPLAY_PASSWORD` dans `.env`), car il est aussi joignable depuis le réseau du lab : sans mot de passe, l'attaquant pourrait y injecter de faux logs. Il est aussi **limité** : 2 000 événements par seconde au plus, et 256 Kio par événement. Un événement plus gros est remplacé par un événement témoin étiqueté `oversized`, visible dans `siem-events-unknown-*`.
+Windows ne tourne pas dans Docker, et le cloud n'est pas dans le lab. Ces sources sont donc **rejouées** avec `siemctl replay`, qui les envoie au point d'entrée **HTTPS** de Vector (`https://127.0.0.1:8080`, certificat de la CA du lab depuis le lot 3). Ce point d'entrée est authentifié (`REPLAY_PASSWORD` dans `.env`), car il est aussi joignable depuis le réseau du lab : sans mot de passe, l'attaquant pourrait y injecter de faux logs. Il est aussi **limité** : 2 000 événements par seconde au plus, et 256 Kio par événement. Un événement plus gros est remplacé par un événement témoin étiqueté `oversized`, visible dans `siem-events-unknown-*`.
 
-Depuis le dossier `engine` :
+`siemctl` vérifie le certificat de Vector avec la CA du lab : il cherche `lab-ca.crt` dans le dossier courant ou un dossier parent (ou `--ca-file`, `SIEM_CA_FILE`). À exporter une fois, puis après toute recréation du volume `certs` :
+
+```powershell
+./scripts/export_ca.ps1
+```
+
+Puis, depuis le dossier `engine` :
 
 ```powershell
 cargo run -q --release -p siemctl -- replay --source windows ..\tests\samples\windows\powershell_encoded.json
@@ -599,14 +606,28 @@ On peut n'en lancer que certains : `bash scripts/simulate_attacks.sh portscan cl
 
 ### TLS : une autorité de certification pour le lab
 
-Le service `certs-init` crée au premier démarrage une **CA du lab** et les certificats d'OpenSearch, dans le volume Docker `certs`. Il les renouvelle seul lorsqu'il reste moins de 30 jours de validité. **Aucune clé privée n'est dans git**, et chaque service ne monte que ce dont il a besoin :
+Le service `certs-init` crée au premier démarrage une **CA du lab** et les certificats d'OpenSearch, puis (lot 3) ceux du TLS interne, dans le volume Docker `certs`. Il les renouvelle seul lorsqu'il reste moins de 30 jours de validité. **Aucune clé privée n'est dans git**, et chaque service ne monte que ce dont il a besoin :
 
 | Sous-dossier du volume | Contenu | Monté par |
 |---|---|---|
 | `public/` | Certificat de la CA | Vector, moteur, SOAR, Dashboards (pour **vérifier** OpenSearch) |
 | `opensearch/` | Certificat et clé du nœud | OpenSearch |
-| `admin/` | Certificat du super-administrateur | `siem-init` seulement |
+| `admin/` | Certificat du super-administrateur ; aussi client NATS de l'initialisation | `siem-init` seulement |
+| `nats/` | Certificat serveur NATS | NATS |
+| `vector/` | Certificat serveur de l'entrée de rejeu, certificat client NATS | Vector |
+| `engine/`, `notify/`, `soar/` | Certificat client de chaque service (identité = nom du service dans le `subjectAltName`) | Le service concerné (UID 10001) |
+| `lab-agent/` | Certificat serveur de l'agent | `victim-linux` |
 | `private/` | Clé de la CA | `certs-init` seulement |
+
+**TLS mutuel interne (lot 3, [ADR-0007](docs/adr/0007-mtls-interne.md))** :
+
+| Canal | Avant | Maintenant |
+|---|---|---|
+| Services → NATS | En clair, mot de passe | TLS 1.3, certificat client **exigé** (`verify: true`) **et** mot de passe |
+| SOAR → `lab-agent` (réseau du lab, où se trouve l'attaquant) | HTTP, jeton + filtrage d'adresse | HTTPS, certificat client de la CA du lab portant l'identité `siem-soar`, **puis** jeton et filtrage d'adresse |
+| `siemctl` / `simulate_attacks.sh` → rejeu Vector | HTTP, mot de passe | HTTPS (certificat de Vector vérifié), mot de passe |
+
+Sans certificat client, l'agent ferme la connexion pendant la poignée de main TLS : le jeton n'est même pas lu. Un certificat du lab au nom d'un autre service (moteur, Vector…) est refusé aussi. Les certificats sont lus au démarrage des services : après un renouvellement par `certs-init`, redémarrer la pile.
 
 Les certificats de démo d'OpenSearch (`DISABLE_INSTALL_DEMO_CONFIG=true`) et toutes les options « ne pas vérifier le certificat » ont disparu. Pour interroger l'API depuis Windows en vérifiant le certificat :
 
@@ -646,7 +667,8 @@ curl.exe --cacert lab-ca.crt -u admin https://localhost:9200/_cluster/health
 
 ### Limites connues
 
-- **NATS** n'est pas chiffré. Il n'écoute que sur le réseau Docker interne et sur `127.0.0.1`, et chaque compte n'a que les sujets qu'il lui faut. Pour aller plus loin, la même CA permettrait d'activer TLS.
+- **Syslog du lab → Vector reste en clair** (TCP et UDP 5140, réseau du lab) : nginx n'émet qu'en UDP. L'attaquant du lab peut lire ces logs et en injecter de faux (DEBT-11).
+- **L'API de validation du SOAR (port 9102) est en HTTP** et joignable aussi depuis le réseau du lab ; elle reste protégée par jeton et en-tête anti-CSRF. Elle passera derrière `siem-api` au lot 6 (DEBT-12).
 - **L'état des corrélations et des regroupements de notifications est en mémoire.** Un redémarrage du moteur oublie les fenêtres en cours. On pourrait le conserver dans NATS JetStream KV.
 - **Le compte `admin` reste partagé** entre l'humain et les scripts. Dans un vrai SOC, chaque analyste aurait son compte, idéalement via un annuaire (LDAP, SAML).
 - **Le lab tourne sur une seule machine** : pas de réplique OpenSearch, pas de haute disponibilité. Les snapshots sont sur le même disque : pour se protéger d'une panne de disque, copier le volume ailleurs (voir docs/DEPLOYMENT.md).
