@@ -5,6 +5,11 @@ Les phases 0 à 7 ont été reconstituées à partir de l'historique Git.
 
 ## [Non publié]
 
+### Correctif après le lot 3 — CI de `main`
+#### Corrigé
+- **Image d'initialisation** : la CLI `nats` 0.5.2 (dernière release) embarquait Go 1.27.4 et `golang.org/x/net` 0.63.0, visés par 7 CVE HIGH publiées depuis le lot 0 (job Trivy en échec). Elle est désormais **recompilée depuis ses sources** (archive vérifiée par SHA-256) avec Go 1.27.5 et `x/net` 0.64.0 : 0 vulnérabilité HIGH ou CRITICAL corrigeable.
+- **gitleaks** : faux positif ajouté à `.gitleaksignore` (jeton volontairement faux envoyé par l'attaquant dans `check_phase6.ps1`).
+
 ### Lot 3 — TLS mutuel interne
 #### Sécurité
 - **NATS en TLS mutuel** : TLS 1.3, certificat client signé par la CA du lab **exigé** pour toute connexion (`verify: true`), en plus du mot de passe de chaque compte. Vector, moteur, notificateur, SOAR et `siem-init` présentent chacun leur certificat.

@@ -1,20 +1,23 @@
 # Conteneur d'initialisation (one-shot) : certificats du lab (certs.sh), puis comptes,
 # templates OpenSearch, ISM et streams NATS (init.sh), import des dashboards.
 
-# CLI nats : binaire officiel de la release, vérifié par son SHA-256 publié
-# (https://github.com/nats-io/natscli/releases). nats-box 0.20.2 embarquait la
-# CLI 0.5.1, compilée avec une version vulnérable de golang.org/x/net.
-FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS nats
-ARG TARGETARCH=amd64
+# CLI nats, compilée depuis ses sources (lot 3 bis). La dernière release (0.5.2)
+# embarque Go 1.27.4 et golang.org/x/net 0.63.0, concernés par des CVE HIGH
+# corrigées depuis (bibliothèque standard Go et x/net : en-têtes HTTP, MIME,
+# noms de domaine Unicode). On recompile la même version avec Go 1.27.5 et
+# x/net 0.64.0. Archive des sources vérifiée par son SHA-256 ; modules Go
+# vérifiés par go.sum et la base de sommes publique (sum.golang.org).
+FROM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS nats
 ARG NATS_CLI_VERSION=0.5.2
-ARG NATS_CLI_SHA256_amd64=9dddf92072bba154c11a08165718fb6ee42af1f25ce4f1bb284d2fc141abcff2
-ARG NATS_CLI_SHA256_arm64=7ecb342d66e67eb236d634cd8e9741ab69c53063dc0020e7e4cde05669533404
-RUN apk add --no-cache curl unzip \
- && name="nats-${NATS_CLI_VERSION}-linux-${TARGETARCH}" \
- && curl -fsSLo /tmp/nats.zip "https://github.com/nats-io/natscli/releases/download/v${NATS_CLI_VERSION}/${name}.zip" \
- && eval "sum=\$NATS_CLI_SHA256_${TARGETARCH}" \
- && echo "${sum}  /tmp/nats.zip" | sha256sum -c - \
- && unzip -j /tmp/nats.zip "${name}/nats" -d /usr/local/bin
+ARG NATS_CLI_SRC_SHA256=6a735b879a19a7abaa4b45e512f23ddb7df6e8f1cd14b32091cd8568e4e94f63
+ARG X_NET_VERSION=v0.64.0
+WORKDIR /src
+RUN wget -qO /tmp/natscli.tar.gz "https://github.com/nats-io/natscli/archive/refs/tags/v${NATS_CLI_VERSION}.tar.gz" \
+ && echo "${NATS_CLI_SRC_SHA256}  /tmp/natscli.tar.gz" | sha256sum -c - \
+ && tar xzf /tmp/natscli.tar.gz --strip-components=1 \
+ && go get "golang.org/x/net@${X_NET_VERSION}" \
+ && go mod tidy \
+ && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${NATS_CLI_VERSION}" -o /usr/local/bin/nats ./nats
 
 FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 RUN apk upgrade --no-cache && apk add --no-cache curl jq openssl
