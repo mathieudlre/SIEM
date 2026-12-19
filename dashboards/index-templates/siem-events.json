@@ -61,7 +61,9 @@
             "provider": { "type": "keyword" },
             "id":       { "type": "keyword" },
             "severity": { "type": "long" },
-            "duration": { "type": "long" }
+            "duration": { "type": "long" },
+            "hash":     { "type": "keyword" },
+            "original": { "type": "keyword", "index": false, "doc_values": false }
           }
         },
         "host":        { "properties": { "name": { "type": "keyword" }, "ip": { "type": "ip" }, "os": { "properties": { "type": { "type": "keyword" } } } } },

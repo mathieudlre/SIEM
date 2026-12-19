@@ -16,6 +16,7 @@ transforms:
     inputs: [syslog_router._unmatched]
     source: |
       raw = .
+      original = string(raw.message) ?? ""
       app = string(raw.appname) ?? ""
       msg = string(raw.message) ?? ""
       facility = string(raw.facility) ?? ""
@@ -25,9 +26,7 @@ transforms:
       # ensuite `.event.module = ...` (parent garanti absent, erreur E642).
       . = filter(.) -> |_key, _value| { false }
       ."@timestamp" = timestamp(raw.timestamp) ?? now()
-      .event.ingested = now()
       .event.kind = "event"
-      .ecs.version = "8.17.0"
       .host.name = raw.hostname
       # Système de la source : sert au moteur à calculer le logsource Sigma (product: linux)
       .host.os.type = "linux"
@@ -211,6 +210,8 @@ transforms:
           .related.user = [m.name]
         }
       }
+      # Brut tel que reçu (lot 5) : borné et haché dans event_finalize
+      .event.original = original
 
   # ---------------------------------------------------------------------------
   # 2. Aiguillage : les enregistrements auditd doivent d'abord être regroupés
@@ -234,6 +235,7 @@ transforms:
     flush_period_ms: 500
     merge_strategies:
       message: concat_newline
+      event.original: concat_newline   # brut : toutes les lignes de l'événement (lot 5)
       audit_types: flat_unique
 
   # ---------------------------------------------------------------------------

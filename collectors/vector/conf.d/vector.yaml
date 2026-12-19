@@ -134,6 +134,47 @@ transforms:
       .tags = ["unparsed", "replay"]
       if !exists(."@timestamp") { ."@timestamp" = now() }
 
+  # ---------------------------------------------------------------------------
+  # Champs communs à TOUTES les sources (lot 5), juste avant les sorties :
+  # - ecs.version : une seule définition (DEBT-05) ;
+  # - event.ingested : heure de passage dans Vector ;
+  # - event.original : brut tel que reçu, borné à 32 Kio (étiquette
+  #   « original_truncated » au-delà) ;
+  # - event.hash : SHA-256 de l'IDENTITÉ de l'événement (module, hôte, horodatage,
+  #   brut complet). Sert d'identifiant idempotent : _id dans OpenSearch et
+  #   Nats-Msg-Id dans NATS (un événement réémis ne crée pas de doublon).
+  # ---------------------------------------------------------------------------
+  event_finalize:
+    type: remap
+    inputs: [linux_route._unmatched, auditd_ecs, windows_parse, cloudtrail_parse, m365_parse, nginx_parse, firewall_parse, suricata_parse, replay_unknown, replay_oversized]
+    source: |
+      .ecs.version = "8.17.0"
+      original = string(.event.original) ?? ""
+      # Sans brut (événement témoin, rejeu inconnu) : le document lui-même
+      if original == "" { original = encode_json(.) }
+      identity = encode_json({
+        "module": .event.module,
+        "host": .host.name,
+        "timestamp": ."@timestamp",
+        "original": original
+      })
+      .event.hash = sha2(identity, variant: "SHA-256")
+      if length(original) > 32768 {
+        .event.original = truncate(original, 32768)
+        .tags = push(array(.tags) ?? [], "original_truncated")
+      } else {
+        .event.original = original
+      }
+      .event.ingested = now()
+
+  # Identifiant du document OpenSearch : le sink RETIRE le champ désigné par
+  # id_key ; on lui donne donc une copie, pour que event.hash reste dans le document.
+  opensearch_id:
+    type: remap
+    inputs: [event_finalize]
+    source: |
+      .siem_doc_id = .event.hash
+
 sinks:
   # ---------------------------------------------------------------------------
   # OpenSearch : un index par module et par jour (siem-events-system-2026.12.14)
@@ -141,12 +182,15 @@ sinks:
   # ---------------------------------------------------------------------------
   opensearch_events:
     type: elasticsearch
-    inputs: &event_outputs [linux_route._unmatched, auditd_ecs, windows_parse, cloudtrail_parse, m365_parse, nginx_parse, firewall_parse, suricata_parse, replay_unknown, replay_oversized]
+    inputs: [opensearch_id]
     endpoints: ["https://opensearch:9200"]
     api_version: v8
     mode: bulk
     bulk:
       index: "siem-events-{{ event.module }}-%Y.%m.%d"
+    # _id = event.hash (copie posée par opensearch_id, lot 5) : un événement
+    # réémis remplace le même document au lieu d'en créer un second
+    id_key: siem_doc_id
     auth:
       strategy: basic
       user: siem-vector           # compte dédié : écrit siem-events-* seulement
@@ -165,7 +209,7 @@ sinks:
   # ---------------------------------------------------------------------------
   nats_events:
     type: nats
-    inputs: *event_outputs
+    inputs: [event_finalize]
     url: "nats://nats:4222"
     # TLS mutuel (lot 3) : certificat serveur vérifié par la CA du lab, certificat
     # client « vector » exigé par NATS
@@ -177,6 +221,10 @@ sinks:
     subject: "events.{{ event.module }}"
     jetstream:
       enabled: true
+      # Déduplication par JetStream (fenêtre du stream EVENTS) : un événement
+      # réémis par Vector n'est pas compté deux fois par la corrélation (lot 5)
+      headers:
+        message_id: "{{ event.hash }}"
     auth:
       strategy: user_password
       user_password:

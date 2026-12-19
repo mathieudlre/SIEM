@@ -164,3 +164,19 @@ tests:
             exp_annotations:
               summary: "Écriture du journal d'audit en échec"
               description: "siem-soar n'arrive plus à écrire dans siem-audit : les décisions humaines sont refusées (503) tant que le journal est indisponible."
+
+  - interval: 1m
+    input_series:
+      - series: 'siem_events_invalid_total{job="siem-engine", instance="siem-engine:9100", reason="timestamp"}'
+        values: '0x5 3x5'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: SiemEvenementsInvalides
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: SiemEvenementsInvalides
+        exp_alerts:
+          - exp_labels: {severity: warning, reason: timestamp}
+            exp_annotations:
+              summary: "Événements invalides envoyés dans la DLQ (raison : timestamp)"
+              description: "Le moteur a rejeté des événements sans les analyser (stream NATS DLQ, gardés 7 jours) : normalisation Vector cassée, ou injection d'événements malformés."

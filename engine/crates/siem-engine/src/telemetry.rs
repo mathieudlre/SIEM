@@ -2,7 +2,7 @@
 //!
 //! Métriques exposées sur http://<METRICS_ADDR>/metrics :
 //!   siem_events_received_total{module}       événements consommés (EPS = rate(...))
-//!   siem_events_invalid_total                 messages non JSON (écartés)
+//!   siem_events_invalid_total{reason}         événements invalides, envoyés dans la DLQ
 //!   siem_alerts_total{rule_id,rule,level}     alertes par règle
 //!   siem_detection_duration_seconds           temps d'évaluation Sigma par événement
 //!   siem_event_lag_seconds                    délai @timestamp -> détection (latence de bout en bout)
@@ -61,7 +61,10 @@ pub fn init_metrics(addr: SocketAddr) -> Result<()> {
         )?
         .install()?;
     metrics::describe_counter!(EVENTS_RECEIVED, "Événements consommés depuis NATS");
-    metrics::describe_counter!(EVENTS_INVALID, "Messages illisibles écartés");
+    metrics::describe_counter!(
+        EVENTS_INVALID,
+        "Événements invalides envoyés dans la DLQ, par raison (json, not_object, depth, timestamp, module)"
+    );
     metrics::describe_counter!(ALERTS, "Alertes produites, par règle");
     metrics::describe_histogram!(
         DETECTION_DURATION,

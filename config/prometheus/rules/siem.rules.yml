@@ -122,3 +122,11 @@ groups:
         annotations:
           summary: "Écriture du journal d'audit en échec"
           description: "siem-soar n'arrive plus à écrire dans siem-audit : les décisions humaines sont refusées (503) tant que le journal est indisponible."
+
+      - alert: SiemEvenementsInvalides
+        expr: sum by (reason) (increase(siem_events_invalid_total[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Événements invalides envoyés dans la DLQ (raison : {{ $labels.reason }})"
+          description: "Le moteur a rejeté des événements sans les analyser (stream NATS DLQ, gardés 7 jours) : normalisation Vector cassée, ou injection d'événements malformés."

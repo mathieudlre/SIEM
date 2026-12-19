@@ -115,6 +115,16 @@ for idx in siem-soar-actions siem-audit; do
   echo "$res" | grep -q '"acknowledged":true' || { log "mapping de $idx : ERREUR $res"; exit 1; }
   log "mapping de l'index $idx à jour"
 done
+# Index d'événements déjà créés (un par jour) : champs event.* nouveaux (lot 5 :
+# event.original non indexé, event.hash). Sans blocage : un conflit éventuel ne
+# touche que les index du jour, les suivants prennent le template.
+res="$(jq '{properties: {event: .template.mappings.properties.event}}' /templates/siem-events.json \
+  | $CURL -X PUT "$OS/siem-events-*/_mapping?allow_no_indices=true" --data-binary @-)"
+if echo "$res" | grep -q '"acknowledged":true'; then
+  log "mapping event.* des index d'événements existants à jour"
+else
+  log "AVERTISSEMENT : mapping event.* des index existants non appliqué : $res"
+fi
 
 # --- 3. Politiques ISM (création, ou mise à jour avec contrôle de version) -----
 for f in /ism/*.json; do
@@ -201,5 +211,8 @@ ensure_stream() {
 ensure_stream EVENTS 'events.>' "${EVENTS_STREAM_MAX_AGE:-24h}" "${EVENTS_STREAM_MAX_BYTES:-1GB}"
 # Alertes : moteur -> alerting (phase 5) et SOAR (phase 6)
 ensure_stream ALERTS 'alerts.>' "${ALERTS_STREAM_MAX_AGE:-7d}" "${ALERTS_STREAM_MAX_BYTES:-256MB}"
+# Événements invalides rejetés par le moteur (lot 5) : gardés 7 jours pour analyse
+# (raison dans l'en-tête Siem-Dlq-Reason), au lieu d'être jetés sans trace.
+ensure_stream DLQ 'dlq.>' "${DLQ_STREAM_MAX_AGE:-7d}" "${DLQ_STREAM_MAX_BYTES:-256MB}"
 
 log "initialisation terminée"

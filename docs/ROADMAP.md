@@ -1,6 +1,6 @@
 # Roadmap
 
-> **Statut :** validée le 2026-12-14 (décisions D1 à D6 acceptées). Lots 0 à 4 : réalisés (voir [CHANGELOG.md](../CHANGELOG.md)).
+> **Statut :** validée le 2026-12-14 (décisions D1 à D6 acceptées). Lots 0 à 5 : réalisés (voir [CHANGELOG.md](../CHANGELOG.md)).
 > Entrées : [AUDIT.md](AUDIT.md), [FEATURE_MATRIX.md](FEATURE_MATRIX.md), [ARCHITECTURE.md](ARCHITECTURE.md), [THREAT_MODEL.md](THREAT_MODEL.md), [ADR](adr/README.md).
 > Les durées sont des **estimations** pour une personne, pas des engagements.
 

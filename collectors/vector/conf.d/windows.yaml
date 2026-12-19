@@ -16,6 +16,12 @@ transforms:
     inputs: [replay_router.windows]
     source: |
       raw = .
+      r = raw
+      # champs ajoutés par l'entrée HTTP de Vector : hors du brut reçu
+      del(r.replay_path)
+      del(r.source_type)
+      del(r.timestamp)
+      original = encode_json(r)
       eid = to_int(raw.EventID) ?? 0
       channel = string(raw.Channel) ?? ""
       hostname = string(raw.Hostname) ?? ""
@@ -34,7 +40,6 @@ transforms:
       ."@timestamp" = parse_timestamp(string(raw."@timestamp") ?? "", "%+") ??
                       parse_timestamp(string(raw.UtcTime) ?? "", "%Y-%m-%d %H:%M:%S%.3f") ??
                       now()
-      .event.ingested = now()
       .event.kind = "event"
       .event.module = "windows"
       .event.code = to_string(eid)
@@ -48,7 +53,6 @@ transforms:
       } else {
         "windows.other"
       }
-      .ecs.version = "8.17.0"
       .host.name = hostname
       .host.os.type = "windows"
       .message = raw.Message
@@ -221,3 +225,5 @@ transforms:
       if length(users) > 0 { .related.user = unique(users) }
       ips = compact([.source.ip, .destination.ip])
       if length(ips) > 0 { .related.ip = unique(ips) }
+      # Brut tel que reçu (lot 5) : borné et haché dans event_finalize
+      .event.original = original

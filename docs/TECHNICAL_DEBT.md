@@ -8,7 +8,7 @@ Suivi des constats DEBT-* de l'audit ([AUDIT.md §5.5](AUDIT.md#55-dette-techniq
 | DEBT-02 | Décodeur Base64 écrit à la main dans l'API SOAR | **Résolu** | 1 | `siem_auth::basic_credentials`, crate `base64` (déjà dans l'arbre de dépendances) |
 | DEBT-03 | Initialisation d'OpenSearch et de NATS en shell (`init.sh`), sans tests | Ouvert | — | À couvrir par la suite d'intégration (DEBT-04) |
 | DEBT-04 | Huit scripts `check_phaseN.ps1` organisés par phase historique, Windows seulement, hors CI | Ouvert | 9 | Regrouper en une suite d'intégration exécutable sous Linux |
-| DEBT-05 | Version ECS (`8.17.0`) écrite en dur dans chaque fichier VRL | Ouvert | 5 | Centraliser |
+| DEBT-05 | Version ECS (`8.17.0`) écrite en dur dans chaque fichier VRL | **Résolu** | 5 | Posée une seule fois par la transformation `event_finalize` |
 | DEBT-06 | `chrono` déclaré non maintenu (RUSTSEC-2026-0543) | Ouvert, exception datée | — | Exception dans `engine/deny.toml`, réexamen le 2027-03-01 ; migration vers `jiff` |
 | DEBT-07 | `curve25519-dalek` 4.1.3 (RUSTSEC-2026-0620), via `async-nats` → `nkeys` | Ouvert, exception datée | — | Ne touche que les compilations nightly ; à retirer dès qu'`async-nats` tire une version corrigée |
 | DEBT-08 | Le débit de l'entrée de rejeu (`throttle`) n'est pas couvert par un test Vector | **Résolu** | 2 | Les événements écartés déclenchent l'alerte `SiemRejeuEcarte`, testée par promtool |
@@ -20,3 +20,4 @@ Suivi des constats DEBT-* de l'audit ([AUDIT.md §5.5](AUDIT.md#55-dette-techniq
 | DEBT-14 | CLI `nats` recompilée depuis ses sources pour corriger ses dépendances Go (Dependabot ne suit pas ses versions) | Ouvert | — | Revenir au binaire officiel dès qu'une release postérieure à 0.5.2 embarque Go ≥ 1.27.5 et `x/net` ≥ 0.64.0 |
 | DEBT-15 | Journal d'audit dans OpenSearch : écrasement complet possible pour `siem-soar` (pas de droit « création seule ») ; ancre de la tête de chaîne seulement dans le journal du conteneur | Ouvert | 6 | Détecté par `siemctl audit verify` ; table PostgreSQL avec déclencheur refusant `UPDATE` et `DELETE`, export quotidien de l'ancre (ADR-0008) |
 | DEBT-16 | Sessions du SOAR en mémoire : perdues au redémarrage, pas partagées entre plusieurs instances | Ouvert, accepté (lab) | 6 | Se reconnecter ; stockage partagé avec `siem-api` |
+| DEBT-17 | Pas d'outil pour rejouer un événement de la DLQ après correction (la DLQ se lit avec `nats stream view DLQ`) | Ouvert | — | Commande `siemctl dlq` (lister, rejouer vers `events.*`) quand un besoin réel apparaît |

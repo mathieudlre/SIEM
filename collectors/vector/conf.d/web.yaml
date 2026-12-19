@@ -9,18 +9,17 @@ transforms:
     inputs: [syslog_router.nginx]
     source: |
       raw = .
+      original = string(raw.message) ?? ""
       j = object(parse_json(string(raw.message) ?? "") ?? {}) ?? {}
       . = filter(.) -> |_key, _value| { false }
 
       ."@timestamp" = parse_timestamp(string(j.time) ?? "", "%+") ?? timestamp(raw.timestamp) ?? now()
-      .event.ingested = now()
       .event.kind = "event"
       .event.module = "nginx"
       .event.dataset = "nginx.access"
       .event.category = ["web"]
       .event.type = ["access"]
       .event.action = "http-request"
-      .ecs.version = "8.17.0"
       # Identité déclarée dans le format de log (le conteneur nginx n'a pas le hostname de la victime)
       .host.name = if j.server_name != null { j.server_name } else { raw.hostname }
       .host.os.type = "linux"
@@ -54,3 +53,5 @@ transforms:
       # durée en nanosecondes (convention ECS)
       rt = to_float(j.request_time) ?? -1.0
       if rt >= 0.0 { .event.duration = to_int(rt * 1000000000.0) }
+      # Brut tel que reçu (lot 5) : borné et haché dans event_finalize
+      .event.original = original

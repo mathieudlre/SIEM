@@ -164,6 +164,7 @@ Gravité : **Critique / Élevée / Moyenne / Faible**, évaluée **dans le modè
 
 - Aucune occurrence de `event.original` dans `collectors/` ; le brut n'est conservé que dans `message` pour le syslog. Pour CloudTrail, M365 et Windows, le JSON d'origine n'est pas gardé tel quel **[V : grep]**. Aucun hachage ni signature des événements.
 - **Piste :** `event.original` systématique (borné en taille), `event.hash` (SHA-256) calculé dans Vector, `event.ingested`. P1-2.
+- **Statut (lot 5, 2026-12-19) :** traité pour la conservation : `event.original` (32 Kio au plus), `event.hash`, `event.ingested` sur toutes les sources ([DATA_SCHEMA.md](DATA_SCHEMA.md)). `event.hash` sert à la déduplication, pas de preuve d'intégrité (un document reste réinscriptible par Vector).
 
 #### SEC-08 — Comparaison de jeton qui révèle la longueur · Faible · [V]
 
@@ -201,6 +202,7 @@ Gravité : **Critique / Élevée / Moyenne / Faible**, évaluée **dans le modè
 
 - Vector publie sur NATS **sans** `Nats-Msg-Id` ; une réémission de Vector produit un doublon que la corrélation compte deux fois. Le sink NATS de Vector **sait** poser cet en-tête (`jetstream.headers.message_id`, vérifié dans `vectordotdev/vector` `src/sinks/nats/config.rs`).
 - **Piste (rapide) :** calculer une empreinte dans VRL et la passer en `message_id`. P1-3.
+- **Statut (lot 5, 2026-12-19) :** traité. `Nats-Msg-Id` et `_id` OpenSearch = `event.hash` ; vérifié sur le lab (deux envois, un document, un événement analysé).
 
 #### REL-06 — Perte silencieuse possible sur le bus · Moyenne · [V] + [H]
 
