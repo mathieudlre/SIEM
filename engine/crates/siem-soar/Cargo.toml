@@ -14,7 +14,8 @@ futures.workspace = true
 async-nats.workspace = true
 reqwest.workspace = true
 serde.workspace = true
-siem-auth = { workspace = true, features = ["nats"] }
+siem-auth = { workspace = true, features = ["nats", "users"] }
+siem-audit.workspace = true
 serde_json.workspace = true
 serde-saphyr.workspace = true
 chrono.workspace = true

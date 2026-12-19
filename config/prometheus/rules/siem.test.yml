@@ -148,3 +148,19 @@ tests:
             exp_annotations:
               summary: "Action de réponse en échec (isolate-host-c2)"
               description: "Une action SOAR ou son retour arrière a échoué : vérifier l'état réel de l'hôte (http://localhost:9102)."
+
+  - interval: 1m
+    input_series:
+      - series: 'siem_audit_write_errors_total{job="siem-soar", instance="siem-soar:9103"}'
+        values: '0x5 1x5'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: SiemJournalAuditEnEchec
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: SiemJournalAuditEnEchec
+        exp_alerts:
+          - exp_labels: {severity: critical, job: siem-soar, instance: "siem-soar:9103"}
+            exp_annotations:
+              summary: "Écriture du journal d'audit en échec"
+              description: "siem-soar n'arrive plus à écrire dans siem-audit : les décisions humaines sont refusées (503) tant que le journal est indisponible."

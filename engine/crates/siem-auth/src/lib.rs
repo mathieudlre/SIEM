@@ -5,7 +5,8 @@
 //!   en temps constant, **y compris vis-à-vis de la longueur** ;
 //! - [`basic_credentials`] : décode un en-tête `Authorization: Basic …` ;
 //! - [`tls`] (fonctionnalité `tls`) : serveur HTTPS à certificat client obligatoire ;
-//! - [`nats`] (fonctionnalité `nats`) : connexion à NATS en TLS mutuel.
+//! - [`nats`] (fonctionnalité `nats`) : connexion à NATS en TLS mutuel ;
+//! - [`users`] (fonctionnalité `users`) : comptes Argon2id, rôles, sessions, limitation des essais.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -16,6 +17,8 @@ use subtle::ConstantTimeEq;
 pub mod nats;
 #[cfg(feature = "tls")]
 pub mod tls;
+#[cfg(feature = "users")]
+pub mod users;
 
 /// Vrai si `provided` est égal à `expected`.
 ///

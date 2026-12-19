@@ -1,0 +1,24 @@
+[package]
+name = "siem-audit"
+description = "Journal d'audit en ajout seul, chaîné par SHA-256 (ADR-0008) : modèle, vérification, écriture dans OpenSearch"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+anyhow.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+sha2 = "0.10.9"
+
+[dev-dependencies]
+wiremock = "0.6.5"
+
+[lints]
+workspace = true

@@ -69,6 +69,24 @@ pub struct ActionRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rollback: Option<Value>,
     pub history: Vec<Step>,
+    /// Approbations reçues (quatre yeux : deux personnes distinctes pour une action sensible)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approvals: Vec<Approval>,
+    /// Nombre d'approbations distinctes exigées (1 ; 2 pour une action sensible)
+    #[serde(default = "one")]
+    pub required_approvals: u8,
+}
+
+fn one() -> u8 {
+    1
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Approval {
+    #[serde(rename = "@timestamp")]
+    pub at: DateTime<Utc>,
+    /// Identité authentifiée (jamais un nom saisi)
+    pub by: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -54,6 +54,14 @@ docker compose up -d
 
 Un moteur lancé hors Docker (port 4222) doit maintenant présenter un certificat client : définir `NATS_URL=tls://localhost:4222`, `NATS_CA_FILE`, `NATS_CERT_FILE` et `NATS_KEY_FILE` (certificat à copier depuis le volume `certs`, sous-dossier `engine/`).
 
+**Passage au lot 4 (comptes nominatifs).** `init_env.ps1` crée `secrets/siem-users.yml` (vide, hors git). Après `build` et `up -d`, personne ne peut valider d'action tant qu'aucun compte n'existe ; en créer au moins un, depuis `engine/` :
+
+```powershell
+cargo run -q -p siemctl -- user add <nom> --role responder
+```
+
+L'ancienne clé `SOAR_API_TOKEN` de `.env` n'est plus lue. Pour Dashboards, des comptes analystes nominatifs se créent avec `./scripts/add_os_user.ps1` (voir [SOAR.md](SOAR.md)).
+
 **Renouvellement des certificats.** `certs-init` réémet un certificat à 30 jours de son expiration, mais les services ne relisent leurs certificats qu'au démarrage : après un renouvellement, `docker compose restart`.
 
 **Avant une mise à jour importante**, faire une sauvegarde nommée :

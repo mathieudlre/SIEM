@@ -99,6 +99,10 @@ pub struct ActionSpec {
     /// block_ip : durée du blocage ("30m", "1h", "1d")
     #[serde(default)]
     pub duration: Option<String>,
+    /// Action sensible : deux approbateurs distincts (ADR-0006). Toujours vrai
+    /// pour isolate_host.
+    #[serde(default)]
+    pub sensitive: bool,
 }
 
 pub fn parse_duration(s: &str) -> Result<u64> {

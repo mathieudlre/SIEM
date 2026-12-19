@@ -20,7 +20,7 @@
 | Bout en bout | `scripts/check_phase0.ps1` à `check_phase7.ps1` | Stack démarrée | **Non** (exige la stack complète, voir limites) |
 | Simulation d'attaques | `scripts/simulate_attacks.sh` | `bash scripts/simulate_attacks.sh` | **Non** |
 
-État au lot 3 : **109 tests Rust** (dont un test HTTPS de bout en bout de `lab-agent` et une poignée de main mTLS en mémoire dans `siem-auth`), 57 cas de détection, 7 scénarios de corrélation, 5 fichiers de tests Vector, 12 alertes d'exploitation testées par promtool.
+État au lot 4 : **125 tests Rust** (dont un test HTTPS de bout en bout de `lab-agent`, une poignée de main mTLS en mémoire, l'API du SOAR testée par rôle, et la détection de falsification du journal d'audit), 57 cas de détection, 7 scénarios de corrélation, 5 fichiers de tests Vector, 13 alertes d'exploitation testées par promtool.
 
 ## Commandes locales équivalentes à la CI
 

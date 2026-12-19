@@ -20,3 +20,10 @@ Constat SEC-06 : le service SOAR peut réécrire son propre journal (`crud` sur 
 
 ## Validation
 Test : modifier un enregistrement à la main → `audit verify` signale la rupture ; le compte de service ne peut pas supprimer (403 / erreur SQL).
+
+## Mise en œuvre (lot 4, 2026-12-17)
+- Crate `siem-audit` : modèle, chaînage, vérification indépendante du stockage (sur les documents relus), écriture dans OpenSearch par `_create` (numéro déjà pris → 409, relecture de la tête, nouvel essai).
+- **Écart constaté** : OpenSearch n'a **pas** de groupe d'actions `create_doc`, et `indices:data/write/index` autorise aussi l'écrasement d'un document. Le compte `siem-soar` reçoit `indices:data/write/index`, `indices:data/write/bulk*` (nécessaire à `_create`) et `read` : ni suppression ni `_update`, y compris par `_bulk` (droits vérifiés élément par élément). Un écrasement complet reste possible, mais il est **détecté** par la vérification, pas empêché. L'interdiction stricte relève de l'étape 2 (PostgreSQL, lot 6).
+- **Ancre** : pas d'export quotidien vers un volume séparé dans ce lot. La tête de chaîne est écrite dans le journal du conteneur `siem-soar` à chaque ajout, et `siemctl audit verify --expect-head` compare la tête à une valeur notée ailleurs (DEBT-15).
+- Une décision humaine n'est exécutée que si sa **demande** a été journalisée (sinon 503) ; l'alerte Prometheus `SiemJournalAuditEnEchec` signale les échecs d'écriture.
+- **Validation constatée** : tests unitaires (modification, suppression, insertion, empreinte recalculée) ; sur le lab, falsification d'une **copie** du journal détectée (« RUPTURE au numéro 1 ») ; `siem-soar` reçoit 403 en suppression, en `_update` et en suppression par `_bulk`.

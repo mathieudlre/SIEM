@@ -14,6 +14,9 @@ reqwest.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
 anyhow.workspace = true
+siem-auth = { workspace = true, features = ["users"] }
+siem-audit.workspace = true
+rpassword = "7.5.5"
 
 [lints]
 workspace = true

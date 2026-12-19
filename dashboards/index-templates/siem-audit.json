@@ -1,0 +1,27 @@
+{
+  "index_patterns": ["siem-audit"],
+  "priority": 100,
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0,
+      "refresh_interval": "1s"
+    },
+    "mappings": {
+      "dynamic": "strict",
+      "properties": {
+        "seq":         { "type": "long" },
+        "@timestamp":  { "type": "date" },
+        "actor":       { "type": "keyword" },
+        "actor_type":  { "type": "keyword" },
+        "action":      { "type": "keyword" },
+        "outcome":     { "type": "keyword" },
+        "object_type": { "type": "keyword" },
+        "object_id":   { "type": "keyword" },
+        "details":     { "type": "object", "enabled": false },
+        "prev_hash":   { "type": "keyword" },
+        "hash":        { "type": "keyword" }
+      }
+    }
+  }
+}

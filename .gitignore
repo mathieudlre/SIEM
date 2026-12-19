@@ -24,3 +24,6 @@ Thumbs.db
 
 # Certificat de la CA du lab exporté pour curl (voir README)
 lab-ca.crt
+
+# Comptes nominatifs du SIEM (lot 4) : hachés Argon2id, jamais versionnés
+secrets/

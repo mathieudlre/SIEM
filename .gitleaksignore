@@ -5,3 +5,6 @@
 1591b75fb5667daa153f565dd83eff8e23f21d39adb86640868d213d3649a567:scripts/check_phase4.ps1:generic-api-key:30
 # Référence à une variable d'environnement ($$OPENSEARCH_INITIAL_ADMIN_PASSWORD), pas un mot de passe
 91bf9f386bfd02d8883cd3d0835483403c6a0385601f593d9a7d9c928ef55bfc:docker-compose.yml:curl-auth-user:48
+# Jeton volontairement faux envoyé par l'attaquant du lab pour vérifier que l'agent
+# le refuse (check_phase6.ps1, lot 3), pas un secret
+2236449e984f4b9978eb6912e673c137a09a34fc19792e442b8fc948d9c77572:scripts/check_phase6.ps1:curl-auth-header:229

@@ -32,3 +32,13 @@ if ($extra) { $out += ''; $out += '# --- Réglages locaux (absents de .env.examp
 
 [IO.File]::WriteAllText("$PWD\.env", (($out -join "`n") + "`n"), $utf8)
 Write-Host "$kept valeur(s) conservée(s) ; $($added.Count) secret(s) généré(s)$(if ($added) { ' : ' + ($added -join ', ') })"
+
+# Comptes nominatifs du SIEM (lot 4) : fichier hors git, monté en secret dans
+# siem-soar. Créé vide s'il n'existe pas ; les comptes s'ajoutent avec
+# « siemctl user add <nom> --role <rôle> ». Un fichier existant n'est jamais touché.
+$users = Join-Path $PWD 'secrets\siem-users.yml'
+if (-not (Test-Path $users)) {
+    New-Item -ItemType Directory -Force (Split-Path $users) | Out-Null
+    [IO.File]::WriteAllText($users, "# Comptes du SIEM (ADR-0006) : géré par « siemctl user », NE PAS versionner.`nusers: []`n", $utf8)
+    Write-Host 'secrets/siem-users.yml créé (aucun compte) : siemctl user add <nom> --role responder'
+}
