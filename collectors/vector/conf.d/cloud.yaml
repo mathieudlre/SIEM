@@ -12,6 +12,12 @@ transforms:
     inputs: [replay_router.cloudtrail]
     source: |
       raw = .
+      r = raw
+      # champs ajoutés par l'entrée HTTP de Vector : hors du brut reçu
+      del(r.replay_path)
+      del(r.source_type)
+      del(r.timestamp)
+      original = encode_json(r)
       name = string(raw.eventName) ?? ""
       ui = object(raw.userIdentity) ?? {}
       . = filter(.) -> |_key, _value| { false }
@@ -19,14 +25,12 @@ transforms:
       ."@timestamp" = parse_timestamp(string(raw."@timestamp") ?? "", "%+") ??
                       parse_timestamp(string(raw.eventTime) ?? "", "%+") ??
                       now()
-      .event.ingested = now()
       .event.kind = "event"
       .event.module = "aws"
       .event.dataset = "aws.cloudtrail"
       .event.provider = raw.eventSource
       .event.action = name
       .event.id = raw.eventID
-      .ecs.version = "8.17.0"
       .cloud.provider = "aws"
       .cloud.region = raw.awsRegion
       .cloud.account.id = raw.recipientAccountId
@@ -89,12 +93,20 @@ transforms:
           ["change"]
         }
       }
+      # Brut tel que reçu (lot 5) : borné et haché dans event_finalize
+      .event.original = original
 
   m365_parse:
     type: remap
     inputs: [replay_router.m365]
     source: |
       raw = .
+      r = raw
+      # champs ajoutés par l'entrée HTTP de Vector : hors du brut reçu
+      del(r.replay_path)
+      del(r.source_type)
+      del(r.timestamp)
+      original = encode_json(r)
       op = string(raw.Operation) ?? ""
       . = filter(.) -> |_key, _value| { false }
 
@@ -102,14 +114,12 @@ transforms:
       ."@timestamp" = parse_timestamp(string(raw."@timestamp") ?? "", "%+") ??
                       parse_timestamp(string(raw.CreationTime) ?? "", "%Y-%m-%dT%H:%M:%S") ??
                       now()
-      .event.ingested = now()
       .event.kind = "event"
       .event.module = "o365"
       .event.dataset = "o365.audit"
       .event.provider = raw.Workload
       .event.action = op
       .event.id = raw.Id
-      .ecs.version = "8.17.0"
       .organization.id = raw.OrganizationId
       .user.name = raw.UserId
       .user.id = raw.UserKey
@@ -168,3 +178,5 @@ transforms:
         .event.category = ["iam"]
         .event.type = if op == "Add user." { ["user", "creation"] } else { ["user", "deletion"] }
       }
+      # Brut tel que reçu (lot 5) : borné et haché dans event_finalize
+      .event.original = original

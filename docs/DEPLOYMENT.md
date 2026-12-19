@@ -62,6 +62,14 @@ cargo run -q -p siemctl -- user add <nom> --role responder
 
 L'ancienne clé `SOAR_API_TOKEN` de `.env` n'est plus lue. Pour Dashboards, des comptes analystes nominatifs se créent avec `./scripts/add_os_user.ps1` (voir [SOAR.md](SOAR.md)).
 
+**Passage au lot 5 (qualité d'ingestion).** Après `build` et `up -d`, redémarrer NATS et Vector, dont les configurations sont montées depuis le dépôt (Compose ne les recharge pas seul) :
+
+```powershell
+docker compose restart nats vector
+```
+
+`siem-init` crée le stream `DLQ`. Il tente d'ajouter les nouveaux champs aux index d'événements existants ; un avertissement « mapping event.* » est normal si Vector a déjà écrit `event.original` dans l'index du jour : les index suivants prennent le template.
+
 **Renouvellement des certificats.** `certs-init` réémet un certificat à 30 jours de son expiration, mais les services ne relisent leurs certificats qu'au démarrage : après un renouvellement, `docker compose restart`.
 
 **Avant une mise à jour importante**, faire une sauvegarde nommée :

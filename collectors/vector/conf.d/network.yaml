@@ -11,18 +11,17 @@ transforms:
     inputs: [firewall_log]
     source: |
       raw = .
+      original = string(raw.message) ?? ""
       j = object(parse_json(string(raw.message) ?? "") ?? {}) ?? {}
       prefix = string(j."oob.prefix") ?? ""
       . = filter(.) -> |_key, _value| { false }
 
       # ulogd écrit l'heure locale du conteneur (UTC) sans fuseau
       ."@timestamp" = parse_timestamp(string(j.timestamp) ?? "", "%Y-%m-%dT%H:%M:%S%.f") ?? now()
-      .event.ingested = now()
       .event.kind = "event"
       .event.module = "firewall"
       .event.dataset = "firewall.nftables"
       .event.category = ["network"]
-      .ecs.version = "8.17.0"
       # Le firewall protège victim-linux (même espace réseau)
       .host.name = "victim-linux"
       .host.os.type = "linux"
@@ -64,12 +63,15 @@ transforms:
       .network.type = if fam == 2 { "ipv4" } else if fam == 10 { "ipv6" } else { null }
       ips = compact([.source.ip, .destination.ip])
       if length(ips) > 0 { .related.ip = unique(ips) }
+      # Brut tel que reçu (lot 5) : borné et haché dans event_finalize
+      .event.original = original
 
   suricata_parse:
     type: remap
     inputs: [suricata_eve]
     source: |
       raw = .
+      original = string(raw.message) ?? ""
       j = object(parse_json(string(raw.message) ?? "") ?? {}) ?? {}
       et = string(j.event_type) ?? ""
       # Compteurs internes de performance : aucun intérêt de sécurité, gros volume
@@ -77,12 +79,10 @@ transforms:
       . = filter(.) -> |_key, _value| { false }
 
       ."@timestamp" = parse_timestamp(string(j.timestamp) ?? "", "%Y-%m-%dT%H:%M:%S%.f%z") ?? now()
-      .event.ingested = now()
       .event.kind = "event"
       .event.module = "suricata"
       .event.dataset = "suricata.eve"
       .event.category = ["network"]
-      .ecs.version = "8.17.0"
       .host.name = j.host
       .host.os.type = "linux"
       .observer.type = "ids"
@@ -148,3 +148,5 @@ transforms:
         .event.type = ["protocol"]
         .event.action = et
       }
+      # Brut tel que reçu (lot 5) : borné et haché dans event_finalize
+      .event.original = original

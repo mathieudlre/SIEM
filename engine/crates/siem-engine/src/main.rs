@@ -16,6 +16,7 @@ mod health;
 mod opensearch;
 mod pipeline;
 mod telemetry;
+mod validate;
 
 use anyhow::{Context, Result};
 use async_nats::jetstream::{self, AckKind, consumer::PullConsumer, consumer::pull};
@@ -167,14 +168,27 @@ async fn process_batch(
             .map(|i| i.stream_sequence)
             .unwrap_or_default();
 
-        // Désérialisation : JSON générique (pour Sigma) puis vue typée (pour l'alerte)
-        let mut raw: Value = match serde_json::from_slice(&message.payload) {
+        // Validation stricte (lot 5), puis vue typée (pour l'alerte)
+        let mut raw: Value = match validate::validate(&message.payload) {
             Ok(v) => v,
-            Err(e) => {
-                counter!(EVENTS_INVALID).increment(1);
-                warn!(seq, "message illisible écarté : {e}");
-                // Term : message empoisonné, inutile de le redistribuer
-                let _ = message.ack_with(AckKind::Term).await;
+            Err(reason) => {
+                counter!(EVENTS_INVALID, "reason" => reason.as_str()).increment(1);
+                match to_dlq(js, &message, seq, reason).await {
+                    Ok(()) => {
+                        warn!(
+                            seq,
+                            reason = reason.as_str(),
+                            "événement invalide envoyé dans la DLQ"
+                        );
+                        // Term : inutile de le redistribuer, il est conservé dans la DLQ
+                        let _ = message.ack_with(AckKind::Term).await;
+                    }
+                    Err(e) => {
+                        // DLQ indisponible : on ne perd rien, le message reviendra
+                        error!(seq, "DLQ indisponible : {e:#}");
+                        let _ = message.ack_with(AckKind::Nak(Some(RETRY_DELAY))).await;
+                    }
+                }
                 continue;
             }
         };
@@ -228,6 +242,28 @@ async fn process_batch(
         }
     }
     Ok((processed.len() as u64, alerts.len() as u64))
+}
+
+/// Copie un événement invalide dans le stream DLQ (sujet `dlq.events`), avec la
+/// raison et la position d'origine. `Nats-Msg-Id` dérivé de la position : une
+/// redistribution du même message n'ajoute pas de doublon dans la DLQ.
+async fn to_dlq(
+    js: &jetstream::Context,
+    message: &jetstream::Message,
+    seq: u64,
+    reason: validate::Invalid,
+) -> Result<()> {
+    let mut headers = async_nats::HeaderMap::new();
+    headers.insert("Nats-Msg-Id", format!("dlq-events-{seq}").as_str());
+    headers.insert("Siem-Dlq-Reason", reason.as_str());
+    headers.insert("Siem-Dlq-Stream-Seq", seq.to_string().as_str());
+    headers.insert("Siem-Dlq-Subject", message.subject.as_str());
+    js.publish_with_headers("dlq.events", headers, message.payload.clone())
+        .await
+        .map_err(|e| anyhow::anyhow!("publication : {e}"))?
+        .await
+        .map_err(|e| anyhow::anyhow!("accusé de réception : {e}"))?;
+    Ok(())
 }
 
 /// OpenSearch (stockage, recherche) puis NATS (alerting temps réel, phase 5).

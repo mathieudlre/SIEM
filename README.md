@@ -26,6 +26,7 @@ La suite est organisée en **lots** (audit, architecture cible et roadmap dans [
 | 2 | Sauvegardes OpenSearch planifiées et testées, alertes d'exploitation Prometheus notifiées par `siem-notify` | ✅ |
 | 3 | TLS mutuel interne : NATS (tous les services), SOAR → agent de réponse (identité `siem-soar` exigée), entrée de rejeu en HTTPS | ✅ |
 | 4 | Comptes nominatifs (Argon2id, sessions, verrouillage), rôles, quatre yeux pour l'isolement, journal d'audit chaîné vérifiable, comptes analystes OpenSearch | ✅ |
+| 5 | Qualité d'ingestion : brut conservé (`event.original`), empreinte d'identité et déduplication (Vector, NATS, OpenSearch), validation stricte dans le moteur et file des invalides (DLQ) | ✅ |
 
 ## Architecture
 
@@ -240,10 +241,11 @@ Le principe : **une source = un fichier de transformations Vector + ses tests**.
 2. **Créer `collectors/vector/conf.d/<source>.yaml`** avec une transformation `remap` (VRL) qui :
    - renseigne `event.module`, `event.dataset`, `event.kind`, `event.category`, `event.type`, `event.action` et `event.outcome` ;
    - range les champs à leur place ECS (`source.ip`, `user.name`, `process.command_line`…) ;
-   - laisse dans `message` la ligne d'origine.
+   - laisse dans `message` la ligne d'origine ;
+   - capture le **brut** au début (`raw = .` puis `original = string(raw.message) ?? ""`) et le pose à la fin (`.event.original = original`) : la version ECS, `event.ingested`, la borne de taille et l'empreinte `event.hash` sont ensuite ajoutées par la transformation commune `event_finalize` ([DATA_SCHEMA.md](docs/DATA_SCHEMA.md)).
 
    Si la source arrive par `lab_syslog`, filtre sur `.appname` dans `linux_parse`, ou ajoute une sortie au `route`.
-3. **Brancher la transformation sur les sorties** en l'ajoutant aux `inputs` de `opensearch_events` et `nats_events`. L'index (`siem-events-<module>-AAAA.MM.JJ`) et le sujet NATS (`events.<module>`) découlent de `event.module`.
+3. **Brancher la transformation sur les sorties** en l'ajoutant aux `inputs` de `event_finalize` (dans `vector.yaml`), qui alimente OpenSearch et NATS. L'index (`siem-events-<module>-AAAA.MM.JJ`) et le sujet NATS (`events.<module>`) découlent de `event.module`.
 4. **Écrire les tests** dans `collectors/vector/tests/<source>_test.yaml`. Il faut au moins un cas qui produit l'événement attendu, et un cas négatif (une ligne voisine qui ne doit **pas** être catégorisée).
 5. **Valider :** lancer `./scripts/test_vector.ps1`, puis `docker compose restart vector`.
 6. Si la source apporte des champs qui ont besoin d'un type précis (`ip`, `date`, `long`, `wildcard`), les ajouter à `dashboards/index-templates/siem-events.json`, puis relancer `docker compose run --rm siem-init`. Le nouveau mapping s'applique aux index créés **après** cette commande.

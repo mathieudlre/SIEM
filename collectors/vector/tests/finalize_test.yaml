@@ -1,0 +1,106 @@
+# Lot 5 : brut conservé (event.original), empreinte d'identité (event.hash),
+# date d'ingestion et version ECS posées une seule fois (event_finalize).
+tests:
+  - name: "Brut syslog capturé tel que reçu"
+    inputs:
+      - insert_at: linux_parse
+        type: log
+        log_fields:
+          appname: sshd-session
+          hostname: victim-linux
+          facility: auth
+          severity: info
+          procid: 1234
+          message: "Failed password for alice from 172.30.0.10 port 50122 ssh2"
+    outputs:
+      - extract_from: linux_parse
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.event.original, "Failed password for alice from 172.30.0.10 port 50122 ssh2")
+
+  - name: "Brut d'un rejeu : JSON reçu, sans le chemin d'URL ajouté par Vector"
+    inputs:
+      - insert_at: cloudtrail_parse
+        type: vrl
+        source: |
+          . = {"eventName": "StopLogging", "eventSource": "cloudtrail.amazonaws.com",
+               "sourceIPAddress": "203.0.113.77", "@timestamp": "2026-12-19T10:00:00.000Z",
+               "replay_path": "/cloudtrail"}
+    outputs:
+      - extract_from: cloudtrail_parse
+        conditions:
+          - type: vrl
+            source: |
+              o = object!(parse_json!(string!(.event.original)))
+              assert_eq!(o.eventName, "StopLogging")
+              assert!(!exists(o.replay_path))
+
+  - name: "Champs communs : version ECS, ingestion, empreinte d'identité"
+    inputs:
+      - insert_at: event_finalize
+        type: vrl
+        source: |
+          . = {"@timestamp": "2026-12-19T10:00:00.000Z", "message": "m",
+               "event": {"module": "system", "original": "ligne brute"},
+               "host": {"name": "victim-linux"}}
+    outputs:
+      - extract_from: event_finalize
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.ecs.version, "8.17.0")
+              assert!(is_timestamp(.event.ingested))
+              assert_eq!(.event.original, "ligne brute")
+              # empreinte = SHA-256 de (module, hôte, horodatage, brut) : déterministe
+              assert_eq!(.event.hash, sha2(encode_json({"module": "system", "host": "victim-linux", "timestamp": "2026-12-19T10:00:00.000Z", "original": "ligne brute"}), variant: "SHA-256"))
+              assert_eq!(length!(.event.hash), 64)
+
+  - name: "Sans brut (événement témoin) : empreinte calculée sur le document"
+    inputs:
+      - insert_at: event_finalize
+        type: vrl
+        source: |
+          . = {"@timestamp": "2026-12-19T10:00:00.000Z", "message": "événement témoin",
+               "event": {"module": "unknown", "kind": "event"}, "tags": ["oversized", "replay"]}
+    outputs:
+      - extract_from: event_finalize
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(length!(.event.hash), 64)
+              assert!(contains(string!(.event.original), "événement témoin"))
+              assert_eq!(.tags, ["oversized", "replay"])
+
+  - name: "Même événement reçu deux fois par le rejeu HTTP : même empreinte (métadonnées de Vector exclues)"
+    inputs:
+      - insert_at: windows_parse
+        type: vrl
+        source: |
+          . = {"@timestamp": "2026-12-19T10:00:00.000Z", "EventID": 4625, "Channel": "Security",
+               "Hostname": "DEDUP01", "TargetUserName": "bob", "replay_path": "/windows",
+               "source_type": "http_server", "timestamp": "2026-12-19T10:00:05.123456789Z"}
+    outputs:
+      - extract_from: windows_parse
+        conditions:
+          - type: vrl
+            source: |
+              o = object!(parse_json!(string!(.event.original)))
+              assert!(!exists(o.source_type))
+              assert!(!exists(o.timestamp))
+              assert!(!exists(o.replay_path))
+              assert_eq!(o.TargetUserName, "bob")
+
+  - name: "Document OpenSearch : copie de l'empreinte pour _id, event.hash conservé"
+    inputs:
+      - insert_at: opensearch_id
+        type: vrl
+        source: |
+          . = {"@timestamp": "2026-12-19T10:00:00.000Z", "event": {"module": "system", "hash": "abc"}}
+    outputs:
+      - extract_from: opensearch_id
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.siem_doc_id, "abc")
+              assert_eq!(.event.hash, "abc")

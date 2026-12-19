@@ -5,6 +5,22 @@ Les phases 0 à 7 ont été reconstituées à partir de l'historique Git.
 
 ## [Non publié]
 
+### Lot 5 — Qualité d'ingestion
+#### Ajouté
+- **Brut conservé** : `event.original` sur toutes les sources (ligne reçue, lignes auditd jointes, JSON de rejeu sans les métadonnées de Vector), borné à 32 Kio (étiquette `original_truncated`), non indexé dans les nouveaux index.
+- **Empreinte d'identité** `event.hash` (SHA-256 de module, hôte, horodatage et brut) : `_id` du document OpenSearch et `Nats-Msg-Id` du message NATS. Un événement réémis ne crée ni second document ni second événement analysé.
+- Transformation commune `event_finalize` : `ecs.version` posée une seule fois (DEBT-05 résolu), `event.ingested`, borne, empreinte.
+- **Validation stricte** dans le moteur (JSON, objet, profondeur ≤ 32, `` RFC 3339, `event.module`) ; un événement invalide part dans le nouveau stream NATS **`DLQ`** (`dlq.events`, 7 jours) avec sa raison, au lieu d'être jeté. Métrique `siem_events_invalid_total{reason}`, alerte `SiemEvenementsInvalides`.
+- `docs/DATA_SCHEMA.md` ; `scripts/check_ingestion.ps1`.
+- Tests : 6 tests Vector (brut par source, métadonnées exclues, empreinte, identifiant) et 4 tests Rust (raisons de rejet).
+
+#### Corrigé (trouvé pendant la vérification)
+- Le sink OpenSearch de Vector **retire** le champ désigné par `id_key` : l'empreinte est copiée dans un champ temporaire pour rester dans le document.
+- L'entrée HTTP de Vector ajoute `source_type` et `timestamp` (heure d'arrivée) : retirés du brut, sinon deux envois identiques n'avaient pas la même empreinte.
+
+#### Mise à jour
+- `docker compose build` puis `up -d`, et **`docker compose restart nats vector`** (configurations montées depuis le dépôt).
+
 ### Lot 4 — Identité, rôles, journal d'audit chaîné
 #### Sécurité
 - **Comptes nominatifs** pour le SOAR : fichier `secrets/siem-users.yml` (hors git, secret Docker), mots de passe Argon2id, jetons d'API personnels (SHA-256). Le jeton partagé `SOAR_API_TOKEN` et la signature par nom libre disparaissent : la décision est signée par l'identité authentifiée.
