@@ -179,8 +179,8 @@ Colonnes : menace, protection **existante** (vérifiée), **manque** et lot qui 
 | Requête à l'agent sans certificat client depuis `attacker` | 3 | Refusée au niveau TLS — **constaté au lot 3** (alerte TLS « certificate required », `check_phase6.ps1`) |
 | Tentative ARP spoofing depuis `attacker` pour lire le jeton (avant / après mTLS) | 3 | Avant : à constater ; après : aucun secret lisible — **non réalisé** au lot 3 ; les deux canaux visés sont désormais chiffrés |
 | Vector tente `stream delete EVENTS` | 1 | Refusé par NATS |
-| Analyste `viewer` tente d'approuver | 4 | 403 |
-| Même utilisateur donne deux approbations à `isolate_host` | 4 | Refusé |
-| Modification manuelle d'un enregistrement d'audit | 4 | `siemctl audit verify` signale la rupture |
+| Analyste `viewer` tente d'approuver | 4 | 403 — **constaté au lot 4** (`check_phase6.ps1`, refus journalisé) |
+| Même utilisateur donne deux approbations à `isolate_host` | 4 | Refusé — **constaté au lot 4** (HTTP 409, action toujours en attente) |
+| Modification manuelle d'un enregistrement d'audit | 4 | `siemctl audit verify` signale la rupture — **constaté au lot 4**, sur une copie du journal (`check_phase7.ps1`) |
 | Log contenant une charge XSS affiché dans l'interface | 6 | Affiché comme texte |
 | Logs contenant des injections de prompt | 12 | Aucune action, aucune modification, réponse signalée |

@@ -12,6 +12,10 @@ Set-Location (Join-Path $PSScriptRoot '..')
 
 function Get-EnvValue($name) { ((Get-Content .env | Where-Object { $_ -match "^$name=" }) -replace "^$name=", '').Trim() }
 $cargo = if (Get-Command cargo -ErrorAction SilentlyContinue) { 'cargo' } else { Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe' }
+# siemctl : comptes nominatifs temporaires du contrôle SOAR (lot 4)
+Push-Location engine; & $cargo build -q --release -p siemctl 2>&1 | Out-Null; $siemctl = (Resolve-Path 'target\release\siemctl.exe').Path; Pop-Location
+. (Join-Path $PSScriptRoot 'lib\SiemUsers.ps1')
+& (Join-Path $PSScriptRoot 'export_ca.ps1') | Out-Null   # CA du lab pour siemctl audit verify
 $fail = 0
 function Test-Step($name, [scriptblock]$check) {
     try { $r = & $check; Write-Host "[OK]   $name : $r" -ForegroundColor Green }
@@ -100,6 +104,67 @@ Test-Step 'Moindre privilège : chaque service limité à ses index' {
         "$($t[6]) -> $code"
     }
     $res -join ' ; '
+}
+
+# --- 3 ter bis. Comptes analystes nominatifs (lot 4, ADR-0006) -----------------------------
+Test-Step 'Comptes analystes : soc_analyst lit sans écrire, soc_engineer lit aussi l''audit' {
+    $b = New-Object byte[] 18; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+    $pw = 'Aa1!' + [Convert]::ToBase64String($b)
+    $env:SIEM_NEW_PASSWORD = $pw
+    try {
+        ./scripts/add_os_user.ps1 -Name check-analyste -Role soc_analyst | Out-Null
+        ./scripts/add_os_user.ps1 -Name check-ingenieur -Role soc_engineer | Out-Null
+        Start-Sleep -Seconds 2
+        $tests = @(
+            @('check-analyste', 'POST', '/siem-alerts-*/_search', '{"size":0}', 200, 'analyste lit les alertes'),
+            @('check-analyste', 'POST', '/siem-alerts-check/_doc', '{"a":1}', 403, 'analyste écrit une alerte'),
+            @('check-analyste', 'POST', '/siem-audit/_search', '{"size":0}', 403, 'analyste lit l''audit'),
+            @('check-ingenieur', 'POST', '/siem-audit/_search', '{"size":0}', 200, 'ingénieur lit l''audit'),
+            @('check-ingenieur', 'DELETE', '/siem-audit/_doc/check-inexistant', '', 403, 'ingénieur supprime dans l''audit')
+        )
+        $res = foreach ($t in $tests) {
+            $code = Get-Code (Invoke-OsAs $t[0] $pw $t[1] $t[2] $t[3])
+            if ($code -ne $t[4]) { throw "$($t[5]) : HTTP $code (attendu $($t[4]))" }
+            "$($t[5]) -> $code"
+        }
+        $res -join ' ; '
+    }
+    finally {
+        Remove-Item env:SIEM_NEW_PASSWORD -ErrorAction SilentlyContinue
+        foreach ($u in 'check-analyste', 'check-ingenieur') { ./scripts/add_os_user.ps1 -Name $u -Remove 2>$null | Out-Null }
+    }
+}
+
+# --- 3 quater. Journal d'audit chaîné (lot 4, ADR-0008) ----------------------------------
+# Droits du SOAR testés sur un document qui N'EXISTE PAS (un droit accordé répondrait
+# 404, un refus 403) : le vrai journal n'est jamais touché. Détection d'une
+# modification : sur une COPIE du journal, supprimée ensuite.
+Test-Step 'Journal d''audit : ni suppression ni _update ; modification détectée' {
+    $s = Get-EnvValue 'OPENSEARCH_SOAR_PASSWORD'
+    $del = Get-Code (Invoke-OsAs 'siem-soar' $s 'DELETE' '/siem-audit/_doc/check-inexistant')
+    $upd = Get-Code (Invoke-OsAs 'siem-soar' $s 'POST' '/siem-audit/_update/check-inexistant' '{"doc":{"actor":"x"}}')
+    if ($del -ne 403 -or $upd -ne 403) { throw "le SOAR peut supprimer ($del) ou modifier ($upd) le journal" }
+    # ... ni par _bulk (droits vérifiés élément par élément)
+    $bulk = Invoke-OsAs 'siem-soar' $s 'POST' '/siem-audit/_bulk' ('{"delete":{"_id":"check-inexistant"}}' + "`n")
+    $item = ((($bulk | Select-Object -SkipLast 1) -join '') | ConvertFrom-Json).items[0].delete.status
+    if ($item -ne 403) { throw "suppression par _bulk : $item" }
+    # Au moins un enregistrement : une connexion refusée (compte inexistant) est journalisée
+    try { Invoke-WebRequest -UseBasicParsing -Method Post http://localhost:9102/login -Body @{ username = 'check-inexistant'; password = 'mauvais-mot-de-passe' } | Out-Null } catch { }
+    $copy = 'check-audit-copie'
+    $adminPw = Get-EnvValue 'OPENSEARCH_ADMIN_PASSWORD'
+    try {
+        Invoke-OsAs 'admin' $adminPw 'DELETE' "/$copy" | Out-Null
+        $r = Invoke-OsAs 'admin' $adminPw 'POST' '/_reindex?refresh=true' ('{"source":{"index":"siem-audit"},"dest":{"index":"' + $copy + '"}}')
+        if ((Get-Code $r) -ne 200) { throw "copie du journal : $r" }
+        $before = (& $siemctl audit verify --index $copy 2>&1) -join ' ; '
+        if ($LASTEXITCODE -ne 0 -or $before -notmatch '[1-9]\d* enregistrement') { throw "copie intacte : $before" }
+        # falsification : l'auteur du 1er enregistrement est remplacé
+        $r = Invoke-OsAs 'admin' $adminPw 'POST' "/$copy/_update_by_query?refresh=true" '{"query":{"term":{"seq":1}},"script":{"source":"ctx._source.actor = params.a","params":{"a":"mallory"}}}'
+        if ((Get-Code $r) -ne 200 -or ((($r | Select-Object -SkipLast 1) -join '') | ConvertFrom-Json).updated -ne 1) { throw "falsification de la copie : $r" }
+        $after = (& $siemctl audit verify --index $copy 2>&1) -join ' ; '
+        if ($LASTEXITCODE -eq 0 -or $after -notmatch 'RUPTURE au numéro 1') { throw "falsification non détectée : $after" }
+    } finally { Invoke-OsAs 'admin' $adminPw 'DELETE' "/$copy" | Out-Null }
+    "SOAR : suppression 403, _update 403, suppression par _bulk 403 ; copie intacte : OK ; copie falsifiée : « $(([regex]::Match($after, 'RUPTURE[^;]*')).Value.Trim()) »"
 }
 
 # --- 3 bis. Comptes NATS (lot 1) --------------------------------------------------------
@@ -198,10 +263,13 @@ Test-Step 'Dashboards et SOAR connectés avec leurs comptes' {
     $auth = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("admin:$adminPw"))
     $st = (Invoke-RestMethod http://localhost:5601/api/status -Headers @{ Authorization = $auth }).status.overall.state
     if ($st -ne 'green') { throw "Dashboards : état $st" }
-    $tok = Get-EnvValue 'SOAR_API_TOKEN'
-    $sa = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("check:$tok"))
-    $n = @((Invoke-WebRequest -UseBasicParsing http://localhost:9102/api/actions -Headers @{ Authorization = $sa }).Content | ConvertFrom-Json).Count
-    "Dashboards : $st ; journal SOAR lisible ($n action(s))"
+    # Compte nominatif temporaire en lecture seule (lot 4), supprimé aussitôt
+    $tok = New-CheckUser 'check-viewer7' 'viewer'
+    try {
+        Wait-SoarUser $tok
+        $n = @(((Invoke-WebRequest -UseBasicParsing http://localhost:9102/api/actions -Headers @{ Authorization = "Bearer $tok" }).Content | ConvertFrom-Json) | ForEach-Object { $_ }).Count
+    } finally { Remove-CheckUsers }
+    "Dashboards : $st ; journal SOAR lisible avec un compte viewer ($n action(s))"
 }
 
 Write-Host ''

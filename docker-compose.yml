@@ -428,7 +428,7 @@ services:
       - SOAR_AGENTS=victim-linux=https://victim-linux:7070
       - SOAR_TLS_DIR=/etc/siem/tls            # identité « siem-soar » auprès des agents
       - LAB_AGENT_TOKEN_FILE=/run/secrets/lab_agent_token
-      - SOAR_API_TOKEN_FILE=/run/secrets/soar_api_token
+      - SIEM_USERS_FILE=/run/secrets/siem_users   # comptes nominatifs (lot 4, ADR-0006)
       - SIEM_RULES_ROOT=/etc/siem/rules
       - PLAYBOOKS_DIR=/etc/siem/playbooks
       - API_ADDR=0.0.0.0:9102
@@ -438,7 +438,7 @@ services:
       - nats_soar_password
       - opensearch_soar_password
       - lab_agent_token
-      - soar_api_token
+      - siem_users
     volumes:
       - type: volume                  # certificat client NATS (lot 3, mTLS)
         source: certs
@@ -674,5 +674,7 @@ secrets:
     environment: NATS_SOAR_PASSWORD
   lab_agent_token:
     environment: LAB_AGENT_TOKEN
-  soar_api_token:
-    environment: SOAR_API_TOKEN
+  # Comptes nominatifs du SIEM (lot 4) : fichier hors git, géré par « siemctl user »,
+  # créé vide par scripts/init_env.ps1. Relu par siem-soar quand il change.
+  siem_users:
+    file: ./secrets/siem-users.yml

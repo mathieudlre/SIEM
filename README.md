@@ -25,6 +25,7 @@ La suite est organisée en **lots** (audit, architecture cible et roadmap dans [
 | 1 | Durcissement : comptes NATS minimaux, comparaison de jetons à temps constant, entrée de rejeu limitée, images épinglées par digest | ✅ |
 | 2 | Sauvegardes OpenSearch planifiées et testées, alertes d'exploitation Prometheus notifiées par `siem-notify` | ✅ |
 | 3 | TLS mutuel interne : NATS (tous les services), SOAR → agent de réponse (identité `siem-soar` exigée), entrée de rejeu en HTTPS | ✅ |
+| 4 | Comptes nominatifs (Argon2id, sessions, verrouillage), rôles, quatre yeux pour l'isolement, journal d'audit chaîné vérifiable, comptes analystes OpenSearch | ✅ |
 
 ## Architecture
 
@@ -116,7 +117,7 @@ Au bout d'environ une minute, les trois services doivent être à l'état `healt
 | Emails d'alerte (Mailpit) | http://localhost:8025 | — |
 | Métriques des notifications | http://localhost:9101/metrics | — |
 | Métriques du moteur | http://localhost:9100/metrics | — |
-| Validation des actions SOAR | http://localhost:9102 | nom libre (il signe la décision) / `SOAR_API_TOKEN` |
+| Validation des actions SOAR | http://localhost:9102 | compte nominatif (`siemctl user add`, voir docs/SOAR.md) |
 
 Vérification rapide de l'état du cluster :
 
@@ -476,7 +477,7 @@ Le service `siem-soar` lit les alertes sur NATS, avec son propre compte en lectu
 |---|---|
 | `dry-run` | Rien n'est exécuté. L'action est journalisée avec le statut `simulated` (« aurait pu bloquer… ») |
 | `approval` | L'action attend la décision d'un analyste (`pending_approval`). Sans décision dans le délai `SOAR_APPROVAL_TTL_SECS` (1 h), elle expire |
-| `auto` | L'action est exécutée immédiatement |
+| `auto` | L'action est exécutée immédiatement, sauf une action **sensible** (isolement), qui exige toujours deux approbations |
 
 Le **mode effectif** d'une action est le **plus prudent** des deux réglages : celui du playbook et le plafond global `SOAR_MAX_MODE` de `.env`. Ce plafond vaut `dry-run` par défaut : **tant qu'on n'y touche pas, rien n'est jamais exécuté**, quel que soit le mode écrit dans les playbooks. Le plafond s'applique aussi au moment de l'approbation : une action proposée en `approval` ne peut plus être exécutée si le plafond est redescendu à `dry-run`.
 
@@ -504,11 +505,19 @@ Remove-Item env:SOAR_MAX_MODE; docker compose up -d siem-soar
 
 ### Valider une action
 
-- **Dans le navigateur** : http://localhost:9102. Le navigateur demande un nom et un mot de passe. Le nom est libre : il **signe** la décision dans le journal. Le mot de passe est `SOAR_API_TOKEN` (dans `.env`). Les boutons proposent *Approuver*, *Refuser* ou *Retour arrière*, selon le statut.
-- **En ligne de commande**, depuis le dossier `engine` (le jeton est lu dans `.env`) :
+Chaque personne a **son compte** (lot 4) : la décision est signée par l'identité authentifiée et inscrite dans un **journal d'audit chaîné**. Détails : [docs/SOAR.md](docs/SOAR.md).
+
+Créer un compte, depuis le dossier `engine` (mot de passe demandé sans écho, jeton d'API affiché une seule fois) :
 
 ```powershell
-cargo run -q -p siemctl -- soar list --status pending_approval
+cargo run -q -p siemctl -- user add alice --role responder
+```
+
+- **Dans le navigateur** : http://localhost:9102, page de connexion, puis boutons *Approuver*, *Refuser* ou *Retour arrière* selon le statut et le rôle. Un `viewer` voit les actions sans pouvoir décider.
+- **En ligne de commande**, avec le jeton personnel :
+
+```powershell
+$env:SIEM_API_TOKEN = '<jeton>'; cargo run -q -p siemctl -- soar list --status pending_approval
 ```
 
 ```powershell
@@ -516,6 +525,14 @@ cargo run -q -p siemctl -- soar approve <id>
 ```
 
 Les autres sous-commandes sont `show <id>` (l'action et son historique), `reject <id>` et `rollback <id>`.
+
+**Isolement d'un hôte (quatre yeux)** : `isolate_host` exige les approbations de **deux personnes distinctes** ; la première laisse l'action en attente (« 1/2 »), et la même personne ne peut pas approuver deux fois.
+
+**Journal d'audit** : connexions, refus et décisions, dans l'index `siem-audit`, chaînés par SHA-256. Vérification :
+
+```powershell
+cargo run -q -p siemctl -- audit verify
+```
 
 **Le journal** est l'index OpenSearch `siem-soar-actions` : un document par action, avec son historique complet (proposée, approuvée par…, exécutée, défaite). C'est la source de vérité : une action en attente survit au redémarrage du service. L'identifiant d'une action dérive du playbook et de l'alerte : une alerte livrée deux fois par NATS ne propose pas deux fois la même action.
 
@@ -651,6 +668,7 @@ curl.exe --cacert lab-ca.crt -u admin https://localhost:9200/_cluster/health
 | `siem-soar` | SOAR | Lire et écrire `siem-soar-actions` |
 | `kibanaserver` | Serveur Dashboards | Rôle `kibana_server`. Le nom est imposé par OpenSearch, mais le mot de passe de démo (public) est remplacé par `OPENSEARCH_DASHBOARDS_PASSWORD` |
 | (certificat `siem-admin`) | `siem-init` | Super-administrateur : seul à pouvoir modifier les comptes réservés |
+| (comptes nominatifs, lot 4) | Analystes, via Dashboards | `soc_analyst` : lecture des données du SIEM ; `soc_engineer` : idem + journal d'audit. Création : `./scripts/add_os_user.ps1 -Name alice -Role soc_analyst` |
 
 `siem-init` crée ces comptes à chaque démarrage (c'est idempotent) et **supprime les autres comptes de la configuration de démo** (`readall`, `logstash`, `kibanaro`…), dont les mots de passe sont publics. Si Vector était compromis, il ne pourrait donc ni forger d'alertes, ni lire les comptes, ni supprimer d'index.
 
@@ -670,7 +688,8 @@ curl.exe --cacert lab-ca.crt -u admin https://localhost:9200/_cluster/health
 - **Syslog du lab → Vector reste en clair** (TCP et UDP 5140, réseau du lab) : nginx n'émet qu'en UDP. L'attaquant du lab peut lire ces logs et en injecter de faux (DEBT-11).
 - **L'API de validation du SOAR (port 9102) est en HTTP** et joignable aussi depuis le réseau du lab ; elle reste protégée par jeton et en-tête anti-CSRF. Elle passera derrière `siem-api` au lot 6 (DEBT-12).
 - **L'état des corrélations et des regroupements de notifications est en mémoire.** Un redémarrage du moteur oublie les fenêtres en cours. On pourrait le conserver dans NATS JetStream KV.
-- **Le compte `admin` reste partagé** entre l'humain et les scripts. Dans un vrai SOC, chaque analyste aurait son compte, idéalement via un annuaire (LDAP, SAML).
+- **Le compte OpenSearch `admin`** reste utilisé par les scripts d'administration ; les analystes ont des comptes nominatifs (`soc_analyst`, `soc_engineer`). Les comptes sont locaux : un annuaire (OIDC, LDAP) viendra en option (ADR-0006).
+- **Journal d'audit** : OpenSearch n'a pas de droit « création seule ». Le SOAR ne peut ni supprimer ni modifier par `_update`, mais un écrasement complet resterait possible. Il serait **détecté** par `siemctl audit verify`, pas empêché (PostgreSQL au lot 6, DEBT-15).
 - **Le lab tourne sur une seule machine** : pas de réplique OpenSearch, pas de haute disponibilité. Les snapshots sont sur le même disque : pour se protéger d'une panne de disque, copier le volume ailleurs (voir docs/DEPLOYMENT.md).
 
 ## Dépannage

@@ -7,7 +7,8 @@
 use anyhow::{Result, bail};
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use metrics::counter;
-use serde_json::Value;
+use serde_json::{Value, json};
+use siem_audit::Outcome;
 use std::collections::HashMap;
 use std::net::IpAddr;
 use tracing::{info, warn};
@@ -15,7 +16,7 @@ use uuid::Uuid;
 
 use crate::backends::{Agent, Store};
 use crate::playbook::{ActionKind, Mode, Playbook, lookup, parse_duration};
-use crate::record::{ActionDetails, ActionRecord, AlertRef, PlaybookRef, Status};
+use crate::record::{ActionDetails, ActionRecord, AlertRef, Approval, PlaybookRef, Status};
 
 const NAMESPACE: Uuid = Uuid::from_u128(0x50a2_0000_0000_4000_8000_0000_50a2_0001);
 
@@ -47,8 +48,15 @@ pub fn plan(
     let mut out = vec![];
     for pb in playbooks.iter().filter(|p| p.matches(alert)) {
         // Mode effectif : le PLUS PRUDENT entre le playbook et le plafond global
-        let mode = pb.mode.min(max_mode);
+        let playbook_mode = pb.mode.min(max_mode);
         for (i, spec) in pb.actions.iter().enumerate() {
+            // Action sensible (quatre yeux) : jamais exécutée automatiquement
+            let sensitive = spec.sensitive || spec.kind == ActionKind::IsolateHost;
+            let mode = if sensitive {
+                playbook_mode.min(Mode::Approval)
+            } else {
+                playbook_mode
+            };
             let target = match spec.kind {
                 ActionKind::IsolateHost => spec.target_field.as_deref().map_or_else(
                     || alert["host"]["name"].clone(),
@@ -98,6 +106,8 @@ pub fn plan(
                 result: None,
                 rollback: None,
                 history: vec![],
+                approvals: vec![],
+                required_approvals: if sensitive { 2 } else { 1 },
             };
             // Validation de la cible AVANT tout : une alerte peut contenir n'importe quoi
             let invalid = match spec.kind {
@@ -133,10 +143,15 @@ pub fn plan(
                 ),
                 Mode::Approval => {
                     record.expires_at = Some(now + approval_ttl);
+                    let who = if sensitive {
+                        " (action sensible : deux approbateurs distincts)"
+                    } else {
+                        ""
+                    };
                     record.push(
                         Status::PendingApproval,
                         "siem-soar",
-                        format!("en attente de validation : {what}"),
+                        format!("en attente de validation{who} : {what}"),
                     );
                 }
                 Mode::Auto => record.push(
@@ -174,6 +189,31 @@ pub fn check_approve(r: &ActionRecord, max_mode: Mode, now: DateTime<Utc>) -> Re
     Ok(())
 }
 
+/// Enregistre l'approbation de `by` (identité authentifiée). Renvoie vrai quand le
+/// nombre d'approbations DISTINCTES exigé est atteint : l'action peut s'exécuter.
+/// Quatre yeux : une même personne ne compte qu'une fois.
+pub fn record_approval(r: &mut ActionRecord, by: &str, now: DateTime<Utc>) -> Result<bool> {
+    if r.approvals.iter().any(|a| a.by == by) {
+        bail!(
+            "{by} a déjà approuvé cette action : une autre personne doit donner la seconde approbation"
+        );
+    }
+    r.approvals.push(Approval {
+        at: now,
+        by: by.to_owned(),
+    });
+    let (have, need) = (r.approvals.len(), usize::from(r.required_approvals.max(1)));
+    if have < need {
+        r.push(
+            Status::PendingApproval,
+            by,
+            format!("approbation {have}/{need} : en attente d'une autre personne"),
+        );
+        return Ok(false);
+    }
+    Ok(true)
+}
+
 pub fn check_rollback(r: &ActionRecord) -> Result<()> {
     if !matches!(r.status, Status::Executed | Status::RollbackFailed) {
         bail!(
@@ -193,6 +233,8 @@ pub struct Soar {
     pub approval_ttl: ChronoDuration,
     pub store: Store,
     pub agents: HashMap<String, Agent>,
+    /// Journal d'audit chaîné (ADR-0008)
+    pub audit: std::sync::Arc<crate::audit::AuditSink>,
     /// Sérialise les changements d'état (pas d'approbation et de retour arrière entremêlés)
     pub lock: tokio::sync::Mutex<()>,
 }
@@ -218,6 +260,14 @@ impl Soar {
             info!(action_id = %record.id, playbook = %record.playbook.id, mode = record.mode.as_str(), status = record.status.as_str(), "{}", record.describe());
             counter!("siem_soar_actions_total", "playbook" => record.playbook.id.clone(), "status" => record.status.as_str()).increment(1);
             self.store.put(&record).await?;
+            self.audit
+                .service(
+                    if auto { "soar.auto_execute" } else { "soar.propose" },
+                    if record.status == Status::Failed { Outcome::Failure } else { Outcome::Success },
+                    &record.id,
+                    json!({"status": record.status.as_str(), "action": record.describe(), "playbook": record.playbook.id, "alert": record.alert.id}),
+                )
+                .await;
             n += 1;
         }
         Ok(n)
@@ -259,6 +309,10 @@ impl Soar {
         let _guard = self.lock.lock().await;
         let mut r = self.load(id).await?;
         check_approve(&r, self.max_mode, Utc::now())?;
+        if !record_approval(&mut r, by, Utc::now())? {
+            self.store.put(&r).await?;
+            return Ok(r);
+        }
         self.execute(&mut r, by).await;
         counter!("siem_soar_actions_total", "playbook" => r.playbook.id.clone(), "status" => r.status.as_str()).increment(1);
         self.store.put(&r).await?;
@@ -309,6 +363,14 @@ impl Soar {
                     "pas de décision dans le délai : action abandonnée",
                 );
                 self.store.put(&r).await?;
+                self.audit
+                    .service(
+                        "soar.expire",
+                        Outcome::Success,
+                        &r.id,
+                        json!({"action": r.describe()}),
+                    )
+                    .await;
             }
         }
         Ok(())
@@ -358,12 +420,47 @@ actions:
         let p = plan(&playbooks("approval"), &a, Mode::Auto, ttl, Utc::now());
         assert_eq!(statuses(&p), vec![Status::PendingApproval; 3]);
         assert!(p[0].record.expires_at.is_some());
-        // les deux en auto : exécution immédiate
-        assert!(
-            plan(&playbooks("auto"), &a, Mode::Auto, ttl, Utc::now())
-                .iter()
-                .all(|x| x.auto)
-        );
+        // les deux en auto : exécution immédiate, SAUF l'action sensible (isolement),
+        // qui attend deux approbations distinctes (ADR-0006)
+        let p = plan(&playbooks("auto"), &a, Mode::Auto, ttl, Utc::now());
+        assert!(p[0].auto && p[1].auto);
+        assert!(!p[2].auto);
+        assert_eq!(p[2].record.mode, Mode::Approval);
+        assert_eq!(p[2].record.status, Status::PendingApproval);
+        assert_eq!(p[2].record.required_approvals, 2);
+        assert_eq!(p[0].record.required_approvals, 1);
+    }
+
+    #[test]
+    fn sensitive_actions_need_two_distinct_approvers() {
+        let a = alert("203.0.113.77", "alice", "victim-linux");
+        let ttl = ChronoDuration::hours(1);
+        let mut p = plan(&playbooks("approval"), &a, Mode::Approval, ttl, Utc::now());
+        // action ordinaire : une approbation suffit
+        assert!(record_approval(&mut p[0].record, "rita", Utc::now()).unwrap());
+        // isolement : la 1re approbation ne suffit pas
+        let iso = &mut p[2].record;
+        assert!(!record_approval(iso, "rita", Utc::now()).unwrap());
+        assert_eq!(iso.status, Status::PendingApproval);
+        assert!(iso.history.last().unwrap().detail.contains("1/2"));
+        // la même personne ne peut pas donner la seconde
+        let err = record_approval(iso, "rita", Utc::now())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("autre personne"), "{err}");
+        assert_eq!(iso.approvals.len(), 1);
+        // une autre personne (même administratrice) la donne : exécution
+        assert!(record_approval(iso, "ada", Utc::now()).unwrap());
+        // un playbook peut marquer une autre action comme sensible
+        let pb: Vec<Playbook> = vec![
+            serde_saphyr::from_str(
+                "id: pb\nname: n\nmode: auto\ntrigger: {rules: [r1]}\nactions:\n  - {type: block_ip, agent: victim-linux, target_field: source.ip, sensitive: true}\n",
+            )
+            .unwrap(),
+        ];
+        let p = plan(&pb, &a, Mode::Auto, ttl, Utc::now());
+        assert!(!p[0].auto);
+        assert_eq!(p[0].record.required_approvals, 2);
     }
 
     #[test]

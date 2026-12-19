@@ -20,6 +20,7 @@ siem-attack = { path = "crates/siem-attack" }
 siem-correlate = { path = "crates/siem-correlate" }
 siem-intel = { path = "crates/siem-intel" }
 siem-auth = { path = "crates/siem-auth" }
+siem-audit = { path = "crates/siem-audit" }
 
 tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 futures = "0.3.34"

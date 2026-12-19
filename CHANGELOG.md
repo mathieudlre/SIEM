@@ -5,6 +5,32 @@ Les phases 0 à 7 ont été reconstituées à partir de l'historique Git.
 
 ## [Non publié]
 
+### Lot 4 — Identité, rôles, journal d'audit chaîné
+#### Sécurité
+- **Comptes nominatifs** pour le SOAR : fichier `secrets/siem-users.yml` (hors git, secret Docker), mots de passe Argon2id, jetons d'API personnels (SHA-256). Le jeton partagé `SOAR_API_TOKEN` et la signature par nom libre disparaissent : la décision est signée par l'identité authentifiée.
+- **Rôles** `viewer`, `analyst`, `responder`, `admin` ; lecture dès `viewer`, décision dès `responder` ; refus journalisés.
+- **Quatre yeux** : `isolate_host` (et toute action `sensitive: true`) exige deux personnes distinctes et n'est jamais exécutée en `auto`.
+- **Page de connexion** et cookie de session `HttpOnly`, `SameSite=Strict` (8 h) ; déconnexion ; identité réévaluée à chaque requête (révocation sous 10 s) ; 5 échecs en 15 min → verrouillage de 15 min par compte et par adresse ; en-têtes CSP, `X-Frame-Options`, `nosniff`, `no-store`.
+- **Journal d'audit chaîné** (`siem-audit`, crate `siem-audit`) : connexions, refus, décisions humaines (demande journalisée avant d'agir, sinon 503) et décisions du service. `siemctl audit verify` recalcule la chaîne. Le SOAR ne peut ni supprimer ni `_update` le journal.
+- **Comptes OpenSearch des analystes** : rôles `soc_analyst` et `soc_engineer`, script `scripts/add_os_user.ps1`.
+
+#### Ajouté
+- `siemctl user add | remove | list` (mot de passe saisi sans écho, jeton affiché une fois) ; `siemctl audit verify [--expect-head] [--index]`.
+- `siem-auth` : fonctionnalité `users` (annuaire, rôles, sessions, limitation des essais).
+- Alerte d'exploitation `SiemJournalAuditEnEchec` et son test promtool.
+- `docs/SOAR.md`.
+- Tests : 16 nouveaux tests Rust (rôles par route, CSRF, session, verrouillage, révocation, quatre yeux, chaînage) ; `check_phase6.ps1` avec des comptes nominatifs temporaires ; `check_phase7.ps1` : droits du journal, falsification d'une copie détectée, rôles analystes.
+
+#### Modifié
+- `siem-soar-actions` : champs `approvals` et `required_approvals` ; `siem-init` ajoute les nouveaux champs aux index uniques existants.
+- `init_env.ps1` crée `secrets/siem-users.yml` vide.
+
+#### Mise à jour
+- Lancer `./scripts/init_env.ps1`, reconstruire la pile, puis créer au moins un compte `responder` avec `siemctl user add`. L'ancienne clé `SOAR_API_TOKEN` de `.env` n'est plus utilisée.
+
+#### Limites
+- Écrasement complet du journal possible pour le compte du SOAR (détecté, pas empêché) ; ancre seulement dans les journaux du conteneur (DEBT-15). Sessions en mémoire (DEBT-16).
+
 ### Correctif après le lot 3 — CI de `main`
 #### Corrigé
 - **Image d'initialisation** : la CLI `nats` 0.5.2 (dernière release) embarquait Go 1.27.4 et `golang.org/x/net` 0.63.0, visés par 7 CVE HIGH publiées depuis le lot 0 (job Trivy en échec). Elle est désormais **recompilée depuis ses sources** (archive vérifiée par SHA-256) avec Go 1.27.5 et `x/net` 0.64.0 : 0 vulnérabilité HIGH ou CRITICAL corrigeable.

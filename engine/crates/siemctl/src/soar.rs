@@ -1,6 +1,7 @@
 //! `siemctl soar` : validation des actions de réponse en ligne de commande.
-//! Chaque décision est signée du nom passé à --by (par défaut, l'utilisateur
-//! Windows ou Unix courant) et journalisée par siem-soar.
+//! Authentification par le jeton d'API PERSONNEL (SIEM_API_TOKEN, créé par
+//! « siemctl user add ») : chaque décision est signée par ce compte et inscrite au
+//! journal d'audit par siem-soar (ADR-0006, ADR-0008).
 
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
@@ -8,23 +9,21 @@ use serde_json::Value;
 pub struct Client {
     http: reqwest::Client,
     url: String,
-    by: String,
     token: String,
 }
 
 impl Client {
-    pub fn new(url: String, by: String, token: String) -> Result<Self> {
+    pub fn new(url: String, token: String) -> Result<Self> {
         Ok(Client {
             http: reqwest::Client::builder().build()?,
             url: url.trim_end_matches('/').into(),
-            by,
             token,
         })
     }
 
     async fn send(&self, req: reqwest::RequestBuilder) -> Result<Value> {
         let resp = req
-            .basic_auth(&self.by, Some(&self.token))
+            .bearer_auth(&self.token)
             .send()
             .await
             .context("siem-soar injoignable (port 9102)")?;

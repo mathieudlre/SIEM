@@ -5,13 +5,18 @@
 //!   siemctl attack-update --version 20.1
 //!   siemctl soar list --status pending_approval
 //!   siemctl soar approve <id>
+//!   siemctl user add alice --role responder
+//!   siemctl audit verify
 //!
-//! Les secrets (REPLAY_PASSWORD, SOAR_API_TOKEN) sont lus dans l'environnement,
-//! ou à défaut dans le fichier .env du dépôt.
+//! Les secrets (REPLAY_PASSWORD, OPENSEARCH_ADMIN_PASSWORD) sont lus dans
+//! l'environnement, ou à défaut dans le fichier .env du dépôt. Le jeton d'API
+//! personnel (SIEM_API_TOKEN) est lu dans l'environnement.
 
 mod attack_update;
+mod audit;
 mod replay;
 mod soar;
+mod user;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
@@ -73,9 +78,64 @@ enum Command {
             global = true
         )]
         url: String,
-        /// Nom qui signe la décision dans le journal (par défaut : l'utilisateur courant).
-        #[arg(long, global = true)]
-        by: Option<String>,
+        /// Jeton d'API personnel (« siemctl user add ») : il signe la décision.
+        #[arg(long, env = "SIEM_API_TOKEN", hide_env_values = true, global = true)]
+        token: Option<String>,
+    },
+    /// Comptes nominatifs du SIEM (fichier d'utilisateurs, hors git).
+    User {
+        #[command(subcommand)]
+        action: UserCommand,
+        /// Fichier d'utilisateurs (par défaut : secrets/siem-users.yml du dépôt).
+        #[arg(long, env = "SIEM_USERS_FILE", global = true)]
+        file: Option<PathBuf>,
+    },
+    /// Journal d'audit chaîné (index siem-audit).
+    Audit {
+        #[command(subcommand)]
+        action: AuditCommand,
+        /// Adresse d'OpenSearch.
+        #[arg(
+            long,
+            env = "OPENSEARCH_URL",
+            default_value = "https://127.0.0.1:9200",
+            global = true
+        )]
+        url: String,
+        /// Certificat de la CA du lab (par défaut : lab-ca.crt, voir scripts/export_ca.ps1).
+        #[arg(long, env = "SIEM_CA_FILE", global = true)]
+        ca_file: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum UserCommand {
+    /// Crée un compte, ou le remplace (mot de passe, rôle et jeton renouvelés).
+    Add {
+        name: String,
+        /// viewer, analyst, responder ou admin.
+        #[arg(long)]
+        role: String,
+        /// Ne pas créer de jeton d'API (connexion par le navigateur seulement).
+        #[arg(long)]
+        no_token: bool,
+    },
+    /// Supprime un compte (ses sessions et son jeton sont refusés sous 10 s).
+    Remove { name: String },
+    /// Liste les comptes (sans aucun secret).
+    List,
+}
+
+#[derive(Subcommand)]
+enum AuditCommand {
+    /// Recalcule la chaîne d'empreintes et signale la première rupture.
+    Verify {
+        /// Empreinte (ou début d'empreinte) attendue en tête de chaîne : ancre notée ailleurs.
+        #[arg(long)]
+        expect_head: Option<String>,
+        /// Index à vérifier (une copie de contrôle, par exemple).
+        #[arg(long, default_value = "siem-audit")]
+        index: String,
     },
 }
 
@@ -128,16 +188,7 @@ async fn main() -> Result<()> {
         } => {
             let password = env_value("REPLAY_PASSWORD")?;
             let ca_pem = if url.starts_with("https://") {
-                let path = match ca_file {
-                    Some(p) => p,
-                    None => find_upwards("lab-ca.crt").context(
-                        "CA du lab introuvable : lancer ./scripts/export_ca.ps1 (crée lab-ca.crt) ou passer --ca-file",
-                    )?,
-                };
-                Some(
-                    std::fs::read(&path)
-                        .with_context(|| format!("lecture de {}", path.display()))?,
-                )
+                Some(lab_ca(ca_file)?)
             } else {
                 None
             };
@@ -169,12 +220,43 @@ async fn main() -> Result<()> {
             println!("total : {total}");
         }
         Command::AttackUpdate { version, output } => attack_update::run(&version, &output).await?,
-        Command::Soar { action, url, by } => {
-            let by = by
-                .or_else(|| std::env::var("USERNAME").ok())
-                .or_else(|| std::env::var("USER").ok())
-                .unwrap_or_else(|| "siemctl".into());
-            let client = soar::Client::new(url, by, env_value("SOAR_API_TOKEN")?)?;
+        Command::User { action, file } => {
+            let path = match file {
+                Some(p) => p,
+                None => find_upwards("secrets/siem-users.yml").context(
+                    "secrets/siem-users.yml introuvable : lancer ./scripts/init_env.ps1 ou passer --file",
+                )?,
+            };
+            match action {
+                UserCommand::Add {
+                    name,
+                    role,
+                    no_token,
+                } => user::add(&path, &name, &role, !no_token)?,
+                UserCommand::Remove { name } => user::remove(&path, &name)?,
+                UserCommand::List => user::list(&path)?,
+            }
+        }
+        Command::Audit {
+            action: AuditCommand::Verify { expect_head, index },
+            url,
+            ca_file,
+        } => {
+            let ca = lab_ca(ca_file)?;
+            audit::verify(
+                &url,
+                &env_value("OPENSEARCH_ADMIN_PASSWORD")?,
+                &ca,
+                &index,
+                expect_head.as_deref(),
+            )
+            .await?
+        }
+        Command::Soar { action, url, token } => {
+            let token = token.context(
+                "jeton d'API personnel absent : définir SIEM_API_TOKEN (créé par « siemctl user add »)",
+            )?;
+            let client = soar::Client::new(url, token)?;
             match action {
                 SoarCommand::List { status } => client.list(status.as_deref()).await?,
                 SoarCommand::Show { id } => client.show(&id).await?,
@@ -224,4 +306,15 @@ fn find_upwards(name: &str) -> Option<PathBuf> {
             return None;
         }
     }
+}
+
+/// Certificat de la CA du lab : `--ca-file`, sinon lab-ca.crt (dossier courant ou parent)
+fn lab_ca(ca_file: Option<PathBuf>) -> Result<Vec<u8>> {
+    let path = match ca_file {
+        Some(p) => p,
+        None => find_upwards("lab-ca.crt").context(
+            "CA du lab introuvable : lancer ./scripts/export_ca.ps1 (crée lab-ca.crt) ou passer --ca-file",
+        )?,
+    };
+    std::fs::read(&path).with_context(|| format!("lecture de {}", path.display()))
 }

@@ -127,6 +127,7 @@ Gravité : **Critique / Élevée / Moyenne / Faible**, évaluée **dans le modè
 - **Constat :** un seul secret, `SOAR_API_TOKEN`, ouvre toutes les routes. En Basic, **le nom d'utilisateur est libre** et devient la signature de la décision. Quiconque connaît le jeton peut approuver « au nom de » n'importe qui. Il n'y a ni rôles (lecture / approbation / administration), ni principe des quatre yeux.
 - **Risque :** non-répudiation nulle ; journal d'audit trompeur.
 - **Piste :** comptes nominatifs (hachage Argon2id) ou OIDC, rôles `viewer` / `responder` / `admin`, approbateur ≠ demandeur pour `isolate_host`. Voir FEATURE_MATRIX, P0-1.
+- **Statut (lot 4, 2026-12-17) :** traité. Comptes nominatifs (Argon2id), jetons personnels, rôles, deux approbateurs distincts pour `isolate_host`, décision signée par l'identité authentifiée. Vérifié par `check_phase6.ps1`.
 
 #### SEC-02 — Canaux en clair sur le réseau de l'attaquant · Élevée · [V] + [H]
 
@@ -157,6 +158,7 @@ Gravité : **Critique / Élevée / Moyenne / Faible**, évaluée **dans le modè
 
 - `siem_soar` a `crud` sur `siem-soar-actions` (`init.sh`, `writer_role`). Le service qui agit peut donc réécrire l'historique de ses propres actions. Le journal d'audit OpenSearch est actif (`plugins.security.audit.type: internal_opensearch`) mais stocké dans le même cluster, effaçable par `admin`.
 - **Piste :** journal append-only (index en `create` seulement + chaînage de hachés), export périodique vers un stockage séparé. P0-5.
+- **Statut (lot 4, 2026-12-17) :** partiellement traité. Journal `siem-audit` chaîné par SHA-256, vérifiable (`siemctl audit verify`) ; le SOAR ne peut ni le supprimer ni le modifier par `_update`. Un écrasement complet reste possible (pas de droit « création seule » dans OpenSearch) mais est détecté. `siem-soar-actions` reste modifiable par le SOAR : c'est la vue « état courant », le journal chaîné fait foi (DEBT-15).
 
 #### SEC-07 — Intégrité et conservation du brut · Moyenne · [V]
 

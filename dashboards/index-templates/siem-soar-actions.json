@@ -32,7 +32,11 @@
             "@timestamp": { "type": "date" }, "status": { "type": "keyword" },
             "by": { "type": "keyword" }, "detail": { "type": "text" }
           }
-        }
+        },
+        "approvals": {
+          "properties": { "@timestamp": { "type": "date" }, "by": { "type": "keyword" } }
+        },
+        "required_approvals": { "type": "byte" }
       }
     }
   },

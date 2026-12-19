@@ -7,6 +7,7 @@
 //! Sous-commande : `siem-soar healthcheck` (sonde Docker).
 
 mod api;
+mod audit;
 mod backends;
 mod playbook;
 mod record;
@@ -99,16 +100,30 @@ async fn main() -> Result<()> {
         info!(playbook = %p.id, mode = p.mode.as_str(), effective = p.mode.min(max_mode).as_str(), enabled = p.enabled, description = p.description.as_deref().unwrap_or_default(), "playbook chargé : {}", p.name);
     }
 
+    let os_url = env_or("OPENSEARCH_URL", "https://opensearch:9200");
+    let os_user = env_or("OPENSEARCH_USER", "siem-soar");
+    let os_password = secret("OPENSEARCH_PASSWORD")?;
+    let ca_file = std::env::var("OPENSEARCH_CA_FILE")
+        .ok()
+        .filter(|s| !s.is_empty());
     let store = backends::Store::new(
-        &env_or("OPENSEARCH_URL", "https://opensearch:9200"),
-        &env_or("OPENSEARCH_USER", "siem-soar"),
-        &secret("OPENSEARCH_PASSWORD")?,
-        std::env::var("OPENSEARCH_CA_FILE")
-            .ok()
-            .filter(|s| !s.is_empty())
-            .as_deref(),
+        &os_url,
+        &os_user,
+        &os_password,
+        ca_file.as_deref(),
         env_or("OPENSEARCH_TLS_INSECURE", "false") == "true",
     )?;
+    // Journal d'audit chaîné (ADR-0008) : index siem-audit, droit create_doc seulement
+    let ca_pem = match &ca_file {
+        Some(p) => Some(std::fs::read(p).with_context(|| format!("lecture de {p}"))?),
+        None => None,
+    };
+    let audit = Arc::new(audit::AuditSink::Store(siem_audit::Store::new(
+        &os_url,
+        &os_user,
+        &os_password,
+        ca_pem.as_deref(),
+    )?));
     let soar = Arc::new(soar::Soar {
         playbooks,
         max_mode,
@@ -116,23 +131,25 @@ async fn main() -> Result<()> {
         store,
         agents,
         lock: tokio::sync::Mutex::new(()),
+        audit,
     });
     info!(max_mode = max_mode.as_str(), "démarrage de siem-soar");
 
     PrometheusBuilder::new()
         .with_http_listener(env_or("METRICS_ADDR", "0.0.0.0:9103").parse::<SocketAddr>()?)
         .install()?;
+    // Comptes nominatifs (ADR-0006) : relus quand le fichier change
+    let users_file = PathBuf::from(env_or("SIEM_USERS_FILE", "/run/secrets/siem_users"));
+    let auth = Arc::new(api::Auth::new(load_users(&users_file)));
+    tokio::spawn(watch_users(users_file, auth.clone()));
     let api_state = api::ApiState {
         soar: soar.clone(),
-        token: secret("SOAR_API_TOKEN")?,
+        auth,
     };
-    anyhow::ensure!(
-        api_state.token.len() >= 16,
-        "SOAR_API_TOKEN trop court (16 caractères minimum)"
-    );
     let listener = tokio::net::TcpListener::bind(env_or("API_ADDR", "0.0.0.0:9102")).await?;
     tokio::spawn(async move {
-        if let Err(e) = axum::serve(listener, api::router(api_state)).await {
+        let app = api::router(api_state).into_make_service_with_connect_info::<SocketAddr>();
+        if let Err(e) = axum::serve(listener, app).await {
             error!("API : {e}");
         }
     });
@@ -187,4 +204,37 @@ async fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Fichier d'utilisateurs ; absent ou invalide : aucun compte (personne ne peut se connecter)
+fn load_users(path: &std::path::Path) -> siem_auth::users::Directory {
+    match siem_auth::users::Directory::load(path) {
+        Ok(d) => {
+            if d.is_empty() {
+                warn!(file = %path.display(), "aucun compte : créer des comptes avec « siemctl user add »");
+            } else {
+                info!(file = %path.display(), comptes = d.len(), "comptes chargés");
+            }
+            d
+        }
+        Err(e) => {
+            error!("fichier d'utilisateurs : {e:#} ; aucun compte actif");
+            siem_auth::users::Directory::parse("").expect("annuaire vide")
+        }
+    }
+}
+
+/// Relit le fichier d'utilisateurs quand il change (ajout, révocation d'un compte)
+async fn watch_users(path: PathBuf, auth: Arc<api::Auth>) {
+    let stamp = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let mut last = stamp(&path);
+    let mut tick = tokio::time::interval(Duration::from_secs(10));
+    loop {
+        tick.tick().await;
+        let now = stamp(&path);
+        if now != last {
+            last = now;
+            auth.replace_directory(load_users(&path));
+        }
+    }
 }

@@ -114,3 +114,11 @@ groups:
         annotations:
           summary: "Action de réponse en échec ({{ $labels.playbook }})"
           description: "Une action SOAR ou son retour arrière a échoué : vérifier l'état réel de l'hôte (http://localhost:9102)."
+
+      - alert: SiemJournalAuditEnEchec
+        expr: increase(siem_audit_write_errors_total[10m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Écriture du journal d'audit en échec"
+          description: "siem-soar n'arrive plus à écrire dans siem-audit : les décisions humaines sont refusées (503) tant que le journal est indisponible."

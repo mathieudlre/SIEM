@@ -43,7 +43,16 @@ put_sec internalusers/admin "$(jq -n --arg p "$OPENSEARCH_ADMIN_PASSWORD" \
 
 writer_role siem_vector '["siem-events-*"]'
 writer_role siem_engine '["siem-alerts-*", "siem-health-*"]'
-writer_role siem_soar   '["siem-soar-actions"]'
+# SOAR : état courant des actions (lecture, écriture) ; journal d'audit (lot 4,
+# ADR-0008) : écrire un document (le SOAR utilise _create) et relire la chaîne. Ni
+# suppression, ni _update. OpenSearch n'a pas de droit « création seule » :
+# un écrasement complet (PUT _doc) reste possible pour ce compte, mais casse la
+# chaîne d'empreintes, que « siemctl audit verify » contrôle.
+put_sec roles/siem_soar "$(jq -n '{
+  cluster_permissions: ["cluster_monitor", "cluster_composite_ops"],
+  index_permissions: [
+    {index_patterns: ["siem-soar-actions"], allowed_actions: ["crud", "create_index", "indices:admin/mapping/put"]},
+    {index_patterns: ["siem-audit"], allowed_actions: ["indices:data/write/index", "indices:data/write/bulk*", "read"]}]}')"
 user siem-vector     "$OPENSEARCH_VECTOR_PASSWORD"     "Vector : écrit les événements"
 user siem-engine     "$OPENSEARCH_ENGINE_PASSWORD"     "Moteur : écrit les alertes et la santé"
 user siem-soar       "$OPENSEARCH_SOAR_PASSWORD"       "SOAR : journal des actions de réponse"
@@ -56,6 +65,20 @@ put_sec rolesmapping/siem_vector '{"users": ["siem-vector"]}'
 put_sec rolesmapping/siem_engine '{"users": ["siem-engine"]}'
 put_sec rolesmapping/siem_soar   '{"users": ["siem-soar"]}'
 put_sec rolesmapping/kibana_server '{"users": ["kibanaserver"]}'
+# Analystes humains (lot 4, ADR-0006) : comptes NOMINATIFS créés par
+# scripts/add_os_user.ps1, avec le rôle soc_analyst ou soc_engineer (rôle « backend »).
+# Lecture seule des données du SIEM ; soc_engineer lit aussi le journal d'audit.
+soc_read='["siem-events-*", "siem-alerts-*", "siem-health-*", "siem-soar-actions"]'
+put_sec roles/soc_analyst "$(jq -n --argjson idx "$soc_read" '{
+  cluster_permissions: ["cluster_composite_ops_ro"],
+  index_permissions: [{index_patterns: $idx, allowed_actions: ["read"]}]}')"
+put_sec roles/soc_engineer "$(jq -n --argjson idx "$soc_read" '{
+  cluster_permissions: ["cluster_composite_ops_ro", "cluster_monitor"],
+  index_permissions: [{index_patterns: ($idx + ["siem-audit"]), allowed_actions: ["read", "indices_monitor"]}]}')"
+put_sec rolesmapping/soc_analyst  '{"backend_roles": ["soc_analyst"]}'
+put_sec rolesmapping/soc_engineer '{"backend_roles": ["soc_engineer"]}'
+# Accès à l'interface Dashboards (recherches et tableaux enregistrés)
+put_sec rolesmapping/kibana_user  '{"backend_roles": ["kibanauser", "soc_analyst", "soc_engineer"]}'
 log "comptes de service : siem-vector, siem-engine, siem-soar ; kibanaserver (Dashboards) avec un mot de passe secret"
 
 # Autres comptes de la configuration de démo : mots de passe PUBLICS, jamais utilisés ici
@@ -73,6 +96,24 @@ for f in /templates/*.json; do
   res="$($CURL -X PUT "$OS/_index_template/$name" --data-binary "@$f")"
   echo "$res" | grep -q '"acknowledged":true' || { log "template $name : ERREUR $res"; exit 1; }
   log "index template '$name' appliqué"
+done
+# Journal d'audit (lot 4) : index unique créé ici (le SOAR n'a pas le droit de créer
+# d'index), jamais supprimé par l'ISM.
+code="$($CURL -o /dev/null -w '%{http_code}' "$OS/siem-audit")"
+if [ "$code" = "404" ]; then
+  res="$($CURL -X PUT "$OS/siem-audit")"
+  echo "$res" | grep -q '"acknowledged":true' || { log "index siem-audit : ERREUR $res"; exit 1; }
+  log "index siem-audit créé"
+fi
+# Index uniques déjà existants : le template ne s'applique qu'à la création d'un
+# index ; on leur ajoute donc les champs nouveaux du template (ajout seulement,
+# OpenSearch refuse tout changement de type). Exemple : approbations du lot 4.
+for idx in siem-soar-actions siem-audit; do
+  code="$($CURL -o /dev/null -w '%{http_code}' "$OS/$idx")"
+  [ "$code" = "200" ] || continue
+  res="$(jq '.template.mappings' "/templates/$idx.json" | $CURL -X PUT "$OS/$idx/_mapping" --data-binary @-)"
+  echo "$res" | grep -q '"acknowledged":true' || { log "mapping de $idx : ERREUR $res"; exit 1; }
+  log "mapping de l'index $idx à jour"
 done
 
 # --- 3. Politiques ISM (création, ou mise à jour avec contrôle de version) -----

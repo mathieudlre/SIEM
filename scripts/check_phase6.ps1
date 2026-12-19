@@ -8,6 +8,8 @@
 #     coupé, les logs arrivent toujours ; levée de la quarantaine ;
 #  5. sécurité : API sans jeton ou sans en-tête anti-CSRF, agent piloté depuis l'attaquant ;
 #  6. retour en dry-run : une action encore en attente ne peut plus être exécutée.
+# Lot 4 : décisions par des comptes NOMINATIFS temporaires (deux « responder », un
+# « viewer ») ; isolement soumis aux quatre yeux ; journal d'audit chaîné vérifié.
 # Toutes les actions sont défaites à la fin (nettoyage de secours si une étape échoue).
 # Usage : ./scripts/check_phase6.ps1   (stack démarrée ; 15 min entre deux exécutions :
 #         c'est le délai de silence des corrélations de bruteforce après un déclenchement)
@@ -17,13 +19,14 @@ Set-Location (Join-Path $PSScriptRoot '..')
 function Get-EnvValue($name) { ((Get-Content .env | Where-Object { $_ -match "^$name=" }) -replace "^$name=", '').Trim() }
 $osPw  = Get-EnvValue 'OPENSEARCH_ADMIN_PASSWORD'
 $labPw = Get-EnvValue 'LAB_VICTIM_PASSWORD'
-$basic = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("phase6-check:$(Get-EnvValue 'SOAR_API_TOKEN')"))
+. (Join-Path $PSScriptRoot 'lib\SiemUsers.ps1')
 
 # --- Outils ----------------------------------------------------------------------
 # Réponses JSON sans charset : décodées explicitement en UTF-8 (voir check_phase5.ps1)
-function Invoke-Soar($path, $method = 'GET', [switch]$NoAuth, [switch]$NoCsrf) {
+# $Token : jeton personnel (par défaut, celui du 1er compte « responder »)
+function Invoke-Soar($path, $method = 'GET', [switch]$NoAuth, [switch]$NoCsrf, $Token = $script:tokR1) {
     $h = @{}
-    if (-not $NoAuth) { $h.Authorization = $basic }
+    if (-not $NoAuth) { $h.Authorization = "Bearer $Token" }
     if ($method -eq 'POST' -and -not $NoCsrf) { $h['X-SIEM-Request'] = 'check_phase6' }
     $r = Invoke-WebRequest -UseBasicParsing -Method $method "http://localhost:9102$path" -Headers $h
     [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray()) | ConvertFrom-Json
@@ -66,8 +69,9 @@ function Set-SoarMode($mode) {
     } until ($ok -or (Get-Date) -gt $deadline)
     Write-Host "> siem-soar redémarré : SOAR_MAX_MODE=$(Get-MaxMode)"
 }
-function Invoke-Decision($id, $verb) {
-    $out = & $siemctl soar $verb $id --by phase6-check 2>&1
+function Invoke-Decision($id, $verb, $Token = $script:tokR1) {
+    $env:SIEM_API_TOKEN = $Token
+    try { $out = & $siemctl soar $verb $id 2>&1 } finally { Remove-Item env:SIEM_API_TOKEN -ErrorAction SilentlyContinue }
     Write-Host "  siemctl soar $verb : $out"
 }
 
@@ -80,6 +84,7 @@ function Test-Step($name, [scriptblock]$check) {
 # cargo : celui du PATH, sinon l'installation rustup par défaut
 $cargo = if (Get-Command cargo -ErrorAction SilentlyContinue) { 'cargo' } else { Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe' }
 Push-Location engine; & $cargo build -q --release -p siemctl 2>&1 | Out-Null; $siemctl = (Resolve-Path 'target\release\siemctl.exe').Path; Pop-Location
+& (Join-Path $PSScriptRoot 'export_ca.ps1') | Out-Null   # CA du lab pour siemctl audit verify
 $attackerIp = (docker inspect siem-attacker | ConvertFrom-Json)[0].NetworkSettings.Networks.'siem-lab'.IPAddress
 Write-Host "> attaquant du lab : $attackerIp"
 
@@ -93,8 +98,15 @@ if ($recent.hits.hits) {
     exit 2
 }
 
+# Comptes nominatifs temporaires (supprimés à la fin du script)
+$tokR1 = New-CheckUser 'check-responder' 'responder'
+$tokR2 = New-CheckUser 'check-responder2' 'responder'
+$tokV  = New-CheckUser 'check-viewer' 'viewer'
+Write-Host '> comptes temporaires : check-responder, check-responder2 (responder), check-viewer (viewer)'
+
 # --- 1. dry-run : rien n'est exécuté ----------------------------------------------
 Set-SoarMode $null
+Wait-SoarUser $tokV
 $t1 = [DateTimeOffset]::UtcNow.AddSeconds(-5)
 Write-Host '> victime : curl | sh (rejeu auditd) avec le SOAR en dry-run'
 Invoke-Victim 'replay-auditd' | Out-Null
@@ -144,7 +156,8 @@ try {
             if (-not (Test-Blocked $attackerIp)) { throw "$attackerIp absente du set blocklist4" }
             $p = Get-PortState 22
             if ($p -ne 'filtered') { throw "port 22 vu par l'attaquant : $p" }
-            "« $($a.result) » ; port 22 vu par l'attaquant : $p ; approuvé par $($a.history[-1].by)"
+            if ($a.history[-1].by -ne 'check-responder') { throw "décision signée par « $($a.history[-1].by) » au lieu du compte authentifié" }
+            "« $($a.result) » ; port 22 vu par l'attaquant : $p ; approuvé par $($a.history[-1].by) (compte authentifié)"
         }
         Test-Step 'Désactivation approuvée : compte alice verrouillé' {
             $a = Invoke-Soar "/api/actions/$($disable[0].id)"
@@ -180,7 +193,17 @@ try {
     }
     if ($iso) {
         $before = Get-PortState 80
-        Invoke-Decision $iso[0].id 'approve'
+        # Quatre yeux (ADR-0006) : une seule personne ne suffit pas, deux fois non plus
+        Invoke-Decision $iso[0].id 'approve' $tokR1
+        Test-Step 'Quatre yeux : une approbation ne suffit pas, la même personne ne compte qu''une fois' {
+            $a = Invoke-Soar "/api/actions/$($iso[0].id)"
+            if ($a.status -ne 'pending_approval' -or @($a.approvals).Count -ne 1) { throw "après une approbation : $($a.status), $(@($a.approvals).Count) approbation(s)" }
+            if (Test-Quarantine) { throw 'quarantaine posée après une seule approbation' }
+            $e = Get-SoarError { Invoke-Soar "/api/actions/$($iso[0].id)/approve" 'POST' -Token $tokR1 }
+            if ($e.code -ne 409 -or $e.body -notmatch 'autre personne') { throw "2e approbation par la même personne : HTTP $($e.code) $($e.body)" }
+            "1/2 après check-responder ; sa 2e approbation : HTTP $($e.code)"
+        }
+        Invoke-Decision $iso[0].id 'approve' $tokR2
         Test-Step 'Quarantaine : attaquant coupé, logs toujours transmis' {
             $a = Invoke-Soar "/api/actions/$($iso[0].id)"
             if ($a.status -ne 'executed') { throw "statut $($a.status) : $($a.history[-1].detail)" }
@@ -212,12 +235,17 @@ try {
     }
 
     # --- 5. Sécurité de la chaîne de réponse -------------------------------------------
-    Test-Step 'API : jeton et en-tête anti-CSRF exigés' {
+    Test-Step 'API : compte, rôle et en-tête anti-CSRF exigés' {
         $e1 = Get-SoarError { Invoke-Soar '/api/actions' -NoAuth }
         $e2 = Get-SoarError { Invoke-Soar "/api/actions/$($spare.id)/approve" 'POST' -NoCsrf }
+        $e3 = Get-SoarError { Invoke-Soar "/api/actions/$($spare.id)/approve" 'POST' -Token $tokV }
+        $e4 = Get-SoarError { Invoke-Soar '/api/actions' -Token 'siem_jeton-invente' }
         if ($e1.code -ne 401) { throw "sans jeton : HTTP $($e1.code)" }
         if ($e2.code -ne 403) { throw "sans X-SIEM-Request : HTTP $($e2.code)" }
-        'sans jeton : 401 ; POST sans en-tête X-SIEM-Request : 403'
+        if ($e3.code -ne 403) { throw "viewer qui approuve : HTTP $($e3.code)" }
+        if ($e4.code -ne 401) { throw "jeton inventé : HTTP $($e4.code)" }
+        $n = @((Invoke-Soar '/api/actions' -Token $tokV) | ForEach-Object { $_ }).Count
+        "sans jeton : 401 ; jeton inventé : 401 ; sans X-SIEM-Request : 403 ; viewer : lecture OK ($n actions), approbation 403"
     }
     Test-Step 'Agent : refuse les ordres venant de l''attaquant (TLS mutuel)' {
         # L'attaquant n'a pas de certificat client de la CA du lab : la connexion doit
@@ -267,8 +295,20 @@ Test-Step 'État final du lab : rien ne reste appliqué' {
     if ((Get-MaxMode) -ne 'dry-run') { throw "SOAR_MAX_MODE effectif : $(Get-MaxMode)" }
     'pas de quarantaine, pas de blocage, alice active ; SOAR revenu en dry-run'
 }
+Test-Step 'Journal d''audit : décisions signées et chaîne intacte' {
+    $q = '{"size":200,"sort":[{"seq":"desc"}],"query":{"prefix":{"actor":"check-"}}}'
+    $docs = ($q | docker compose exec -T opensearch curl -s --cacert /usr/share/opensearch/config/certs/ca.crt -u "admin:$osPw" -H 'Content-Type: application/json' 'https://localhost:9200/siem-audit/_search' --data-binary '@-' | ConvertFrom-Json).hits.hits._source
+    $acts = @($docs | ForEach-Object { "$($_.actor):$($_.action):$($_.outcome)" })
+    foreach ($need in 'check-responder:soar.approve:success', 'check-responder2:soar.approve:success', 'check-responder:soar.approve:failure', 'check-viewer:authz.denied:denied') {
+        if ($acts -notcontains $need) { throw "absent du journal : $need" }
+    }
+    $out = (& $siemctl audit verify 2>&1) -join ' ; '
+    if ($LASTEXITCODE -ne 0 -or $out -notmatch 'chaîne intacte') { throw "siemctl audit verify : $out" }
+    "$($acts.Count) enregistrement(s) des comptes de vérification ; $out"
+}
+Remove-CheckUsers
 
 Write-Host ''
-Write-Host 'Page de validation : http://localhost:9102 (nom libre + SOAR_API_TOKEN de .env)'
+Write-Host 'Page de validation : http://localhost:9102 (compte nominatif : siemctl user add <nom> --role responder)'
 if ($fail -eq 0) { Write-Host 'Phase 6 OK' -ForegroundColor Green; exit 0 }
 Write-Host "$fail vérification(s) en échec" -ForegroundColor Red; exit 1
