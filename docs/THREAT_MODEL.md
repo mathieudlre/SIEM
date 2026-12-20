@@ -155,8 +155,8 @@ Colonnes : menace, protection **existante** (vérifiée), **manque** et lot qui 
 | **Exfiltration** | Le modèle demande « tous les événements » | Outils paramétrés, bornés ; pas de réseau sortant ; pseudonymisation pour un fournisseur distant |
 | **Abus de coût** | Requêtes en boucle | Quotas par utilisateur, jetons maximaux, délai |
 | **Action non autorisée** | « Isole l'hôte » | Au mieux une proposition SOAR en `approval`, soumise au RBAC et aux quatre yeux |
-| **Empoisonnement UEBA** | L'attaquant habitue le modèle progressivement | Fenêtre d'apprentissage bornée, comparaison au groupe de pairs, l'UEBA ne produit que des alertes `low` |
-| **Modèle piégé** | Poids téléchargés compromis | Modèles épinglés par empreinte, téléchargés à la construction |
+| **Empoisonnement UEBA** | L'attaquant habitue le modèle progressivement | Fenêtre d'apprentissage bornée (7 jours) et alertes `low` seulement, sans action (lot 11) ; comparaison au groupe de pairs **non faite** (DEBT-24) |
+| **Modèle piégé** | Poids téléchargés compromis | UEBA : modèles entraînés sur place, aucun poids téléchargé, dépendances épinglées et auditées (`pip-audit`, Trivy) ; LLM (lot 12) : modèles épinglés par empreinte |
 
 ### 4.8 Chaîne d'approvisionnement (A5)
 

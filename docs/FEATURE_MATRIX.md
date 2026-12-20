@@ -28,7 +28,7 @@
 | Dashboard SOC | 4 dashboards OSD as code [V] | Wazuh Dashboard | — | **Conserver** ; vue « file de triage » quand FUN-01 existe | P1 | S | Moyen |
 | Enrichissement TI | IP seulement, IOC sans expiration [V] | MISP (décroissance), OpenCTI | Confiance décroissante, types multiples | `valid_until`, décroissance, domaines et hachés | P1 | M | Moyen |
 | ATT&CK | v20.1, révocations gérées [V] | attack-stix-data | — | Rapport de couverture généré | P1 | S | Moyen |
-| Détection d'anomalies / UEBA | Absente [V] | PyOD (ECOD, IForest), ElastAlert (nouveau terme, pic) | Statistique simple d'abord | Règles « nouveau terme » / « pic » déterministes, puis service UEBA Python hors ligne | P2 | L | Élevé |
+| Détection d'anomalies / UEBA | **Lots 10 et 11** : nouveau terme et pic (moteur), UEBA ECOD par compte (`siem-ai`) [V] | PyOD (ECOD, IForest), ElastAlert (nouveau terme, pic) | Statistique simple d'abord | Règles « nouveau terme » / « pic » déterministes, puis service UEBA Python hors ligne | P2 | L | Élevé |
 | Assistant SOC / résumé | Absent [V] | Ollama, Sentora, AiSOC | LLM local, traçabilité, validation humaine | Service IA en lecture seule, sorties JSON validées, citations d'événements | P2 | L | Élevé |
 | Évaluation IA | Absente [V] | autosiem (scénarios d'évaluation) | Jeu d'évaluation versionné | Scénarios synthétiques + tests d'injection de prompt | P2 | M | Moyen |
 | Benchmarks | Aucun [V] | — | Protocole reproductible | Générateur de charge + `docs/BENCHMARKS.md` | P3 | M | Moyen |

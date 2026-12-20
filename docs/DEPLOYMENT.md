@@ -62,6 +62,14 @@ cargo run -q -p siemctl -- user add <nom> --role responder
 
 L'ancienne clé `SOAR_API_TOKEN` de `.env` n'est plus lue. Pour Dashboards, des comptes analystes nominatifs se créent avec `./scripts/add_os_user.ps1` (voir [SOAR.md](SOAR.md)).
 
+**Passage au lot 11 (UEBA).** Lancer d'abord `./scripts/init_env.ps1` : il ajoute `OPENSEARCH_AI_PASSWORD` et `NATS_AI_PASSWORD`, exigés **même sans** le profil `ai` (NATS et `siem-init` créent toujours le compte, inutilisé tant que le service ne tourne pas). `up -d` recrée NATS (nouvelle variable), qui relit alors sa configuration. Pour démarrer l'UEBA :
+
+```powershell
+docker compose --profile ai up -d --build
+```
+
+Sans `--profile ai`, `siem-ai` ne démarre pas et le reste de la pile est inchangé. Vérification : `./scripts/check_ai.ps1`.
+
 **Passage au lot 8 (moteur à état persistant).** `build`, `up -d`, puis `docker compose restart nats` : le compte `engine` reçoit l'accès à son bucket KV `CORRELATION`, créé par `siem-init`. Au premier démarrage, le moteur part à vide (« pas d'état de corrélation sauvegardé ») ; ensuite, il reprend ses fenêtres à chaque redémarrage.
 
 **Passage au lot 6b (décisions SOAR via siem-api).** `build` puis `up -d` suffisent : `certs-init` émet les certificats serveur de `siem-soar` et `siem-api`, `storage-init` prépare le volume `pg-backups`, `siem-init` retire au SOAR ses droits sur `siem-audit`, `siem-api-migrate` ajoute le suivi de recopie. La page http://localhost:9102 n'existe plus : les décisions se prennent sur http://localhost:9104, et `siemctl soar` vise :9104 (variable `SIEM_API_URL` au lieu de `SOAR_URL`).

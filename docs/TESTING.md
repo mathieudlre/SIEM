@@ -15,7 +15,7 @@
 | Compose | `docker-compose.yml` | `docker compose --env-file .env.example config --quiet` | Job `compose` |
 | Alertes d'exploitation | `config/prometheus/rules/siem.rules.yml`, `siem.test.yml` | Voir [DEPLOYMENT.md §4](DEPLOYMENT.md#4-alertes-dexploitation) | Job `prometheus` (`check config` + `test rules`) |
 | Secrets | Historique Git complet | Voir ci-dessous | Job `secrets` |
-| Images | `engine/Dockerfile`, `config/init/Dockerfile` | Voir ci-dessous | Job `images` (matrice) |
+| Images | `engine/Dockerfile`, `config/init/Dockerfile`, `ai/Dockerfile` | Voir ci-dessous | Job `images` (matrice) |
 | Sauvegardes | `scripts/check_backup.ps1` : snapshot OpenSearch et `pg_dump`, restaurés à côté des données en service puis comparés | Stack démarrée | **Non** (exige la stack) |
 | Ingestion (lot 5) | `scripts/check_ingestion.ps1` : brut et empreinte, déduplication, DLQ | Stack démarrée | **Non** (exige la stack) |
 | Détections statistiques (lot 10) | `tests/statistical/<scénario>/` : un scénario positif et un négatif par règle statistique | `cargo test -p siem-correlate --test statistical` | Oui (job Rust) |
@@ -24,10 +24,13 @@
 | Incidents (lot 7) | `scripts/check_incidents.ps1` : bruteforce réel regroupé en un incident, cycle de vie, preuve hachée, rapport, MTTA/MTTR, ajout seul, audit | Stack démarrée | **Non** (exige la stack) |
 | Plan de contrôle (lots 6a, 6b) | `scripts/check_api.ps1` : rôles, concurrence, verdict recopié, journal en base, recherche bornée ; décisions SOAR par siem-api : `check_phase6.ps1` | Stack démarrée | **Non** (exige la stack) |
 | siem-api sur PostgreSQL | `engine/crates/siem-api` (tests marqués « base ») | `$env:SIEM_TEST_DATABASE_URL = 'postgres://…/postgres'` puis `cargo test -p siem-api` | Job `api-db` (PostgreSQL de service) |
+| UEBA Python (lot 11) | `ai/tests/` (pytest : agrégats, rareté de l'heure, anomalie injectée détectée et expliquée, sauvegarde et rétention des modèles, évaluation reproductible, signal valide) | `docker build --target test ai/` | Job `ai` (pytest et `pip-audit`) |
+| Évaluation UEBA (lot 11) | Jeu synthétique, graine fixe | `docker exec siem-ai python -m siem_ai evaluate --seed 42` | Par le test pytest « évaluation reproductible » |
+| UEBA de bout en bout (lot 11) | `scripts/check_ai.ps1` : anomalie synthétique → alerte `low` expliquée ; moindre privilège OpenSearch, NATS et réseau vérifié depuis le conteneur | Stack démarrée avec `--profile ai` | **Non** (exige la stack) |
 | Bout en bout | `scripts/check_phase0.ps1` à `check_phase7.ps1` | Stack démarrée | **Non** (exige la stack complète, voir limites) |
 | Simulation d'attaques | `scripts/simulate_attacks.sh` | `bash scripts/simulate_attacks.sh` | **Non** |
 
-État au lot 10 : **184 tests Rust**, dont 11 qui exigent PostgreSQL (sautés sans `SIEM_TEST_DATABASE_URL`, exécutés par le job CI « api-db ») (dont un test HTTPS de bout en bout de `lab-agent`, une poignée de main mTLS en mémoire, les décisions SOAR relayées par siem-api et journalisées avant l'appel, l'écoute interne qui impose l'acteur du SOAR, la détection de falsification du journal d'audit et chaque raison de rejet d'un événement), 69 cas de détection (18 règles), 8 scénarios statistiques (4 règles), 7 scénarios de corrélation, 43 tests Vector en 6 fichiers, 15 alertes d'exploitation testées par promtool.
+État au lot 11 : **7 tests Python** (`siem-ai`) et **184 tests Rust** (le test des règles vérifie 72 cas de détection, dont 3 pour la règle UEBA), dont 11 qui exigent PostgreSQL (sautés sans `SIEM_TEST_DATABASE_URL`, exécutés par le job CI « api-db ») (dont un test HTTPS de bout en bout de `lab-agent`, une poignée de main mTLS en mémoire, les décisions SOAR relayées par siem-api et journalisées avant l'appel, l'écoute interne qui impose l'acteur du SOAR, la détection de falsification du journal d'audit et chaque raison de rejet d'un événement), 69 cas de détection (18 règles), 8 scénarios statistiques (4 règles), 7 scénarios de corrélation, 43 tests Vector en 6 fichiers, 15 alertes d'exploitation testées par promtool.
 
 ## Commandes locales équivalentes à la CI
 

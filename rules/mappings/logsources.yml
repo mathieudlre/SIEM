@@ -54,6 +54,12 @@ logsources:
   - when: { event.category: authentication }
     set: { category: authentication }
 
+  # -------------------------------------------- Signaux de siem-ai (lot 11)
+  # Les anomalies UEBA arrivent comme des événements du module « ueba » ; la
+  # règle ueba_behavior_anomaly en fait une alerte de niveau bas.
+  - when: { event.module: ueba }
+    set: { product: siem, service: ueba }
+
   # ---------------------------------------------------------- Cloud / SaaS
   - when: { event.dataset: aws.cloudtrail }
     set: { product: aws, service: cloudtrail }

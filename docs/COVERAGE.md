@@ -2,7 +2,7 @@
 
 > Fichier **généré** par `siemctl coverage --markdown ../docs/COVERAGE.md` (dossier `engine`). Ne pas modifier à la main.
 
-ATT&CK Enterprise **20.1** : **18 techniques couvertes** sur 706 (2.5 %), par **25 règles** (25 experimental). Une technique est couverte si au moins une règle active (ni `deprecated` ni `unsupported`) porte son tag. C'est un **inventaire**, pas une mesure de qualité : voir [BENCHMARKS.md](BENCHMARKS.md).
+ATT&CK Enterprise **20.1** : **18 techniques couvertes** sur 706 (2.5 %), par **26 règles** (26 experimental). Une technique est couverte si au moins une règle active (ni `deprecated` ni `unsupported`) porte son tag. C'est un **inventaire**, pas une mesure de qualité : voir [BENCHMARKS.md](BENCHMARKS.md).
 
 Couche [ATT&CK Navigator](https://mitre-attack.github.io/attack-navigator/) : [coverage/attack-navigator-layer.json](coverage/attack-navigator-layer.json) (« Open Existing Layer » → « Upload from local »).
 
@@ -38,7 +38,7 @@ Couche [ATT&CK Navigator](https://mitre-attack.github.io/attack-navigator/) : [c
 | [T1059.004](https://attack.mitre.org/techniques/T1059/004/) | Unix Shell | execution | Téléchargement exécuté directement par un shell |
 | [T1071](https://attack.mitre.org/techniques/T1071/) | Application Layer Protocol | command-and-control | Connexion sortante vers une adresse IP malveillante connue |
 | [T1071.004](https://attack.mitre.org/techniques/T1071/004/) | DNS | command-and-control | Résolution ou accès à un domaine malveillant connu |
-| [T1078](https://attack.mitre.org/techniques/T1078/) | Valid Accounts | stealth, persistence, privilege-escalation, initial-access | Connexion réussie après un bruteforce (compte probablement compromis) ; Authentification réussie (toutes sources) ; Connexion réussie depuis une adresse IP malveillante connue ; Connexion d'un compte depuis une adresse jamais vue |
+| [T1078](https://attack.mitre.org/techniques/T1078/) | Valid Accounts | stealth, persistence, privilege-escalation, initial-access | Connexion réussie après un bruteforce (compte probablement compromis) ; Authentification réussie (toutes sources) ; Connexion réussie depuis une adresse IP malveillante connue ; Comportement d'authentification inhabituel (UEBA) ; Connexion d'un compte depuis une adresse jamais vue |
 | [T1105](https://attack.mitre.org/techniques/T1105/) | Ingress Tool Transfer | command-and-control | Téléchargement exécuté directement par un shell |
 | [T1110](https://attack.mitre.org/techniques/T1110/) | Brute Force | credential-access | Bruteforce d'authentification (échecs répétés depuis une même source) ; Connexion réussie après un bruteforce (compte probablement compromis) ; Échec d'authentification (toutes sources) ; Pic d'échecs d'authentification sur un compte |
 | [T1110.001](https://attack.mitre.org/techniques/T1110/001/) | Password Guessing | credential-access | Échec d'authentification SSH ; Pic d'échecs SSH sur un serveur |
@@ -70,6 +70,7 @@ Couche [ATT&CK Navigator](https://mitre-attack.github.io/attack-navigator/) : [c
 | Lecture du fichier des empreintes de mots de passe | detection | high | experimental | T1003.008 | `sigma/linux/lnx_shadow_file_read.yml` |
 | Échec d'authentification SSH | detection | low | experimental | T1110.001 | `sigma/linux/lnx_ssh_auth_failure.yml` |
 | Scan réseau détecté par l'IDS | detection | medium | experimental | T1046 | `sigma/network/net_ids_scan_alert.yml` |
+| Comportement d'authentification inhabituel (UEBA) | detection | low | experimental | T1078 | `sigma/ueba/ueba_behavior_anomaly.yml` |
 | Scanner de vulnérabilités web (User-Agent caractéristique) | detection | medium | experimental | T1595.002 | `sigma/web/web_scanner_user_agent.yml` |
 | Vidage de la mémoire de LSASS via comsvcs.dll MiniDump | detection | high | experimental | T1003.001 | `sigma/windows/win_lsass_dump_comsvcs.yml` |
 | PowerShell lancé avec une commande encodée en Base64 | detection | high | experimental | T1027.010, T1059.001 | `sigma/windows/win_powershell_encoded_command.yml` |

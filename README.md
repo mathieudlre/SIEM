@@ -33,6 +33,7 @@ La suite est organisée en **lots** (audit, architecture cible et roadmap dans [
 | 8 | Moteur : état de corrélation persistant (NATS KV) et point de reprise par lot, rechargement à chaud des règles, budget de temps pour la TI externe, risque cumulé par entité (RBA), IOC locaux avec expiration et décroissance (IP, domaines, SHA-256) | ✅ |
 | 9 | Couverture ATT&CK générée (`siemctl coverage`, couche ATT&CK Navigator), cycle de vie `status` des règles, mesures reproductibles (`siemctl bench evaluate` et `bench load`, premiers résultats mesurés), masquage des notifications, README allégé | ✅ |
 | 10 | Détections statistiques déterministes (`new_term`, `spike`) sur règles Sigma d'entrée, état persisté ; faux positifs du bruit bénin ramenés de 55 à 0 (précision 39,6 % → 100 %, rappel 100 %) | ✅ |
+| 11 | UEBA (profil `ai`, optionnel) : service Python `siem-ai`, agrégats horaires d'authentification par compte, PyOD ECOD, anomalies publiées comme événements puis transformées en alertes `low` expliquées par une règle Sigma ; évaluation synthétique : précision 94,7 %, rappel 75,0 % | ✅ |
 
 ## Architecture
 
@@ -95,6 +96,7 @@ L'hôte a 31 Go ; la VM WSL2 de Docker Desktop en voit 16 Go.
 | siem-soar (Rust) | 64 Mo | 6 | Playbooks, API de validation |
 | postgres | 256 Mo | lot 6 | ~42 Mo mesurés (2026-12-19, ~500 alertes) : état des alertes, journal d'audit |
 | siem-api (Rust), siem-api-migrate | 64 Mo chacun | lot 6 | ~7 Mo mesurés ; la migration s'arrête après exécution |
+| siem-ai (Python, profil `ai`) | 512 Mo, 1 CPU | lot 11 | ~253 Mo mesurés au repos après une passe (2026-12-20) ; image ~975 Mo (numpy, scipy, scikit-learn, PyOD) |
 | **Total socle (fin de projet)** | **≈ 6 Go** | | |
 
 Zeek et une instance MISP ne font **pas** partie de la stack : il n'existe aucun profil Compose `zeek` ni `misp`. MISP peut être interrogé comme fournisseur de threat intel s'il tourne ailleurs (`MISP_URL`, voir « Threat intel »). Zeek est une piste de la roadmap ([docs/ROADMAP.md](docs/ROADMAP.md)).
@@ -233,6 +235,7 @@ docker compose exec attacker ssh alice@victim-linux
 collectors/   configs Vector (VRL par source), Suricata
 config/       configs des services du socle (OpenSearch, NATS, Prometheus, conteneurs siem-init et certs-init)
 engine/       workspace Cargo du moteur Rust
+ai/           service UEBA en Python (siem-ai, profil Compose « ai »)
 rules/        sigma/, correlation/, mappings/ (champs Sigma → ECS)
 playbooks/    playbooks SOAR en YAML
 dashboards/   saved objects NDJSON, politiques ISM, index templates
@@ -351,6 +354,12 @@ Détails, contrat OpenAPI et droits : [docs/API.md](docs/API.md). Vérification 
 Les alertes graves sont regroupées **automatiquement** en incidents (même adresse source ou même hôte, sur une fenêtre de 60 min ; règles dans `config/incidents/grouping.yml`). Un bruteforce SSH donne ainsi un incident qui réunit l'alerte « bruteforce » et la « connexion réussie après bruteforce ». Dans la section **Incidents** de http://localhost:9104, un `analyst` fait avancer l'incident (open → triage → investigating → containment → eradication → recovery → post_incident → closed, motif obligatoire pour clore), commente, ajoute des tâches et des preuves (empreinte SHA-256, ajout seul), puis télécharge le rapport Markdown. MTTA et MTTR sont calculés sur les incidents traités.
 
 Détails : [docs/INCIDENT_MANAGEMENT.md](docs/INCIDENT_MANAGEMENT.md). Vérification de bout en bout : `./scripts/check_incidents.ps1`.
+
+## UEBA (optionnel)
+
+`docker compose --profile ai up -d` démarre `siem-ai`. Chaque heure, il apprend la référence d'authentification de chaque compte (7 jours, PyOD ECOD) et signale les heures qui s'en écartent. Il ne crée pas d'alerte lui-même : il publie un événement, que la règle Sigma `ueba_behavior_anomaly` transforme en alerte `low` avec son explication (dimensions en cause, valeurs habituelles). Son compte OpenSearch est en lecture seule et son réseau n'a pas de sortie Internet.
+
+Détails et évaluation : [docs/AI_ENGINE.md](docs/AI_ENGINE.md). Vérification : `./scripts/check_ai.ps1`.
 
 ## Sauvegardes et alertes d'exploitation
 

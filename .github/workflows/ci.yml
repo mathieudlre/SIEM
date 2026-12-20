@@ -87,6 +87,22 @@ jobs:
           manifest-path: engine/Cargo.toml
           command: check
 
+  # siem-ai (lot 11) : tests pytest dans l'étape « test » de l'image (mêmes
+  # dépendances épinglées que l'image finale), puis avis de sécurité PyPI.
+  ai:
+    name: UEBA Python (pytest, pip-audit)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tests (docker build --target test)
+        run: docker build --target test ai/
+      - name: pip-audit
+        run: |
+          docker run --rm -v "$PWD/ai:/ai:ro" python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14 \
+            sh -c 'pip install -q --root-user-action=ignore pip-audit==2.10.1 && pip-audit --progress-spinner off -r /ai/requirements.txt -r /ai/requirements-dev.txt'
+
   vector:
     name: Normalisation Vector (tests et validation)
     runs-on: ubuntu-24.04
@@ -162,6 +178,7 @@ jobs:
           - { name: siem-soar, context: engine, bin: siem-soar }
           - { name: siem-api, context: engine, bin: siem-api }
           - { name: init, context: config/init, bin: "" }
+          - { name: siem-ai, context: ai, bin: "" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

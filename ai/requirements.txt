@@ -1,0 +1,8 @@
+# siem-ai (lot 11) : versions épinglées, vérifiées par pip-audit en CI.
+numpy==2.2.6
+scipy==1.15.3
+scikit-learn==1.7.2
+pyod==2.0.5
+joblib==1.5.2
+nats-py==2.11.0
+httpx==0.28.1
