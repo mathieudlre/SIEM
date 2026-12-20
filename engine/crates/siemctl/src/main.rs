@@ -14,6 +14,8 @@
 
 mod attack_update;
 mod audit;
+mod bench;
+mod coverage;
 mod replay;
 mod soar;
 mod user;
@@ -57,6 +59,27 @@ enum Command {
         /// Débit maximal en événements par seconde (0 = sans limite).
         #[arg(long, default_value_t = 500)]
         rate: u32,
+    },
+    /// Mesures reproductibles : qualité de détection hors ligne, charge réelle.
+    Bench {
+        #[command(subcommand)]
+        action: BenchCommand,
+    },
+    /// Couverture MITRE ATT&CK des règles (synthèse, JSON, Markdown, ATT&CK Navigator).
+    Coverage {
+        #[arg(long, default_value = "../rules/sigma")]
+        rules: PathBuf,
+        #[arg(long, default_value = "../rules/attack/enterprise-attack.json")]
+        catalog: PathBuf,
+        /// Rapport complet en JSON sur la sortie standard.
+        #[arg(long)]
+        json: bool,
+        /// Écrit le tableau Markdown (ex. ../docs/COVERAGE.md).
+        #[arg(long)]
+        markdown: Option<PathBuf>,
+        /// Écrit la couche ATT&CK Navigator (ex. ../docs/coverage/attack-navigator-layer.json).
+        #[arg(long)]
+        navigator: Option<PathBuf>,
     },
     /// Régénère le catalogue ATT&CK compact depuis le bundle STIX officiel de MITRE.
     AttackUpdate {
@@ -156,6 +179,51 @@ enum SoarCommand {
     Rollback { id: String },
 }
 
+#[derive(Subcommand)]
+enum BenchCommand {
+    /// Précision, rappel et faux positifs sur le jeu étiqueté (graine fixe).
+    Evaluate {
+        /// Racine du dépôt (règles, tests, gabarits).
+        #[arg(long, default_value = "..")]
+        repo: PathBuf,
+        #[arg(long, default_value_t = 42)]
+        seed: u64,
+        /// Nombre d'événements bénins synthétiques.
+        #[arg(long, default_value_t = 5000)]
+        benign: u64,
+        /// Écrit le rapport JSON (ex. ../benchmarks/results/<date>/evaluation.json).
+        #[arg(long)]
+        json: Option<PathBuf>,
+    },
+    /// Charge réelle vers l'entrée HTTPS de Vector (événements Windows synthétiques).
+    Load {
+        #[arg(long, env = "REPLAY_URL", default_value = "https://127.0.0.1:8080")]
+        url: String,
+        #[arg(long, env = "SIEM_CA_FILE")]
+        ca_file: Option<PathBuf>,
+        #[arg(long, env = "REPLAY_USER", default_value = "replay")]
+        user: String,
+        #[arg(long, default_value = "../benchmarks/templates/windows")]
+        templates: PathBuf,
+        /// Événements bénins par seconde.
+        #[arg(long, default_value_t = 100)]
+        rate: u32,
+        #[arg(long, default_value_t = 60)]
+        duration: u64,
+        #[arg(long, default_value_t = 42)]
+        seed: u64,
+        /// Une rafale de bruteforce étiquetée toutes les N secondes (0 : aucune).
+        #[arg(long, default_value_t = 20)]
+        burst_every: u64,
+        /// Identifiant du passage (préfixe des hôtes : BENCH-<run>).
+        #[arg(long)]
+        run: String,
+        /// Manifeste JSON écrit à la fin.
+        #[arg(long)]
+        manifest: PathBuf,
+    },
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum Source {
     Windows,
@@ -218,6 +286,103 @@ async fn main() -> Result<()> {
                 total += n;
             }
             println!("total : {total}");
+        }
+        Command::Bench { action } => match action {
+            BenchCommand::Evaluate {
+                repo,
+                seed,
+                benign,
+                json,
+            } => {
+                let e = bench::evaluate(&repo, seed, benign)?;
+                if let Some(p) = json {
+                    if let Some(dir) = p.parent() {
+                        std::fs::create_dir_all(dir)?;
+                    }
+                    std::fs::write(&p, serde_json::to_string_pretty(&e)?)?;
+                    eprintln!("écrit : {}", p.display());
+                }
+                print!("{}", e.markdown());
+            }
+            BenchCommand::Load {
+                url,
+                ca_file,
+                user,
+                templates,
+                rate,
+                duration,
+                seed,
+                burst_every,
+                run,
+                manifest,
+            } => {
+                if !run.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+                    bail!("--run : lettres, chiffres et tirets seulement");
+                }
+                let password = env_value("REPLAY_PASSWORD")?;
+                let mut builder =
+                    reqwest::Client::builder().timeout(std::time::Duration::from_secs(30));
+                if url.starts_with("https://") {
+                    let pem = lab_ca(ca_file)?;
+                    builder =
+                        builder
+                            .tls_certs_only([reqwest::Certificate::from_pem(&pem)
+                                .context("CA du lab illisible")?]);
+                }
+                let m = bench::load(&bench::LoadParams {
+                    url,
+                    client: builder.build()?,
+                    user,
+                    password,
+                    templates,
+                    rate,
+                    duration_secs: duration,
+                    seed,
+                    burst_every_secs: burst_every,
+                    run,
+                })
+                .await?;
+                if let Some(dir) = manifest.parent() {
+                    std::fs::create_dir_all(dir)?;
+                }
+                std::fs::write(&manifest, serde_json::to_string_pretty(&m)?)?;
+                println!(
+                    "{} événement(s) acceptés par Vector ({} bénins, {} malveillants en {} rafale(s)), {} erreur(s) HTTP -> {}",
+                    m.sent,
+                    m.sent_benign,
+                    m.sent_malicious,
+                    m.bursts.len(),
+                    m.http_errors,
+                    manifest.display()
+                );
+            }
+        },
+        Command::Coverage {
+            rules,
+            catalog,
+            json,
+            markdown,
+            navigator,
+        } => {
+            let cat = siem_attack::AttackCatalog::from_file(&catalog)
+                .with_context(|| format!("catalogue {}", catalog.display()))?;
+            let report = coverage::analyze(&rules, &cat)?;
+            if let Some(p) = markdown {
+                std::fs::write(&p, report.markdown())?;
+                eprintln!("écrit : {}", p.display());
+            }
+            if let Some(p) = navigator {
+                if let Some(dir) = p.parent() {
+                    std::fs::create_dir_all(dir)?;
+                }
+                std::fs::write(&p, serde_json::to_string_pretty(&report.navigator())?)?;
+                eprintln!("écrit : {}", p.display());
+            }
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                print!("{}", report.summary());
+            }
         }
         Command::AttackUpdate { version, output } => attack_update::run(&version, &output).await?,
         Command::User { action, file } => {

@@ -60,6 +60,32 @@ impl AttackCatalog {
         })
     }
 
+    /// Tactiques dans l'ordre de leur identifiant (TA0001...) : (nom court, id, nom)
+    pub fn tactics(&self) -> Vec<(String, String, String)> {
+        let mut v: Vec<_> = self
+            .tactics
+            .iter()
+            .map(|(short, t)| (short.clone(), t.id.clone(), t.name.clone()))
+            .collect();
+        v.sort_by(|a, b| a.1.cmp(&b.1));
+        v
+    }
+
+    /// Technique actuelle : (nom, tactiques, référence)
+    pub fn technique(&self, id: &str) -> Option<(String, Vec<String>, String)> {
+        self.techniques
+            .get(&id.to_uppercase())
+            .map(|t| (t.name.clone(), t.tactics.clone(), t.reference.clone()))
+    }
+
+    /// Nombre de techniques (sous-techniques comprises) rattachées à une tactique
+    pub fn techniques_in(&self, tactic: &str) -> usize {
+        self.techniques
+            .values()
+            .filter(|t| t.tactics.iter().any(|x| x == tactic))
+            .count()
+    }
+
     pub fn technique_count(&self) -> usize {
         self.techniques.len()
     }

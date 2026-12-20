@@ -12,6 +12,7 @@
 
 mod channels;
 mod grouping;
+mod mask;
 mod platform;
 mod render;
 
@@ -45,6 +46,8 @@ struct Config {
     /// Adresse de l'interface de Prometheus, citée dans les notifications
     prometheus_ui: String,
     platform_poll: Duration,
+    /// Masquage des champs sensibles dans les notifications (lot 9)
+    masker: Option<mask::Masker>,
 }
 
 fn env_or(name: &str, default: &str) -> String {
@@ -112,6 +115,18 @@ impl Config {
                 .filter(|s| !s.trim().is_empty()),
             prometheus_ui: env_or("PROMETHEUS_UI_URL", "http://localhost:9090"),
             platform_poll: secs("PLATFORM_POLL_SECS", 30)?,
+            // clé du pseudonymat : secret NOTIFY_MASK_SALT(_FILE) ; à défaut, aléatoire
+            // à chaque démarrage (pseudonymes stables jusqu'au redémarrage)
+            masker: mask::Masker::parse(
+                &env_or("NOTIFY_MASK_FIELDS", ""),
+                &secret("NOTIFY_MASK_SALT")?.unwrap_or_else(|| {
+                    format!(
+                        "{}-{}",
+                        std::process::id(),
+                        Utc::now().timestamp_nanos_opt().unwrap_or_default()
+                    )
+                }),
+            )?,
         })
     }
 }
@@ -283,6 +298,17 @@ async fn notify(
         "notification"
     );
     counter!("siem_notify_sent_total", "channel" => "log").increment(1);
+    // masquage sur une copie : l'alerte d'origine reste intacte
+    let masked;
+    let n = match &cfg.masker {
+        Some(m) => {
+            let mut c = n.clone();
+            m.apply(&mut c);
+            masked = c;
+            &masked
+        }
+        None => n,
+    };
     let mail = (n.level >= cfg.email_min_level).then(|| render::email(n, &cfg.dashboards_url));
     send(
         discord.map(|d| (d, render::discord_payload(n, &cfg.dashboards_url))),

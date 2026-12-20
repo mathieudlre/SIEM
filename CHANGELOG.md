@@ -5,6 +5,18 @@ Les phases 0 à 7 ont été reconstituées à partir de l'historique Git.
 
 ## [Non publié]
 
+### Lot 9 — Couverture ATT&CK, mesures, documentation
+#### Ajouté
+- **`siemctl coverage`** : couverture MITRE ATT&CK des règles (tags, révocations suivies, statut), synthèse, JSON, `docs/COVERAGE.md` généré et couche ATT&CK Navigator (`docs/coverage/`).
+- **Cycle de vie Sigma** : les règles `deprecated` et `unsupported` ne sont plus chargées (journalisé).
+- **`siemctl bench evaluate`** : précision, rappel et faux positifs sur le jeu étiqueté (cas de détection, scénarios de corrélation) et un bruit de fond bénin synthétique ; reproductible (graine fixe) ; débit du détecteur seul.
+- **`siemctl bench load`** et **`scripts/run_bench.ps1`** : charge réelle par paliers vers Vector (événements Windows synthétiques, rafales de bruteforce étiquetées), mesure de la perte, du débit du moteur, du retard, de la latence de détection, du rappel des rafales, du CPU et de la mémoire ; rapport dans `benchmarks/results/`.
+- **Masquage des notifications** (`NOTIFY_MASK_FIELDS`) : pseudonymes stables pour les utilisateurs, hôtes et adresses, ligne de commande masquée ; OpenSearch inchangé.
+- `docs/DETECTION_ENGINE.md` ; README allégé (détails déplacés dans `docs/DETECTION_ENGINE.md`, `docs/SOAR.md`, `docs/TESTING.md`).
+
+#### Corrigé
+- `event.created` des alertes : heure de détection de l'événement, et non plus du début du lot (la latence mesurée pouvait être négative).
+
 ### Lot 8 — Moteur à état persistant, RBA, cycle de vie des IOC
 #### Ajouté
 - **État de corrélation persistant** (ADR-0012) : instantané dans le bucket NATS KV `CORRELATION` après acquittement (30 s au plus) et à l'arrêt ; reprise au démarrage des groupes des règles inchangées (empreinte de définition) ; événements déjà comptés ignorés ; format versionné.

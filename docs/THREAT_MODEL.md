@@ -117,7 +117,7 @@ Colonnes : menace, protection **existante** (vérifiée), **manque** et lot qui 
 | STRIDE | Menace | Existant | Manque → lot |
 |---|---|---|---|
 | T | Contenu d'alerte qui forge un message (mentions, Markdown) | Échappement, `@everyone` désactivé | — |
-| I | Données sensibles envoyées à Discord | Routage par niveau | Option de masquage des champs (lot 9) |
+| I | Données sensibles envoyées à Discord | Routage par niveau ; lot 9 : masquage par pseudonymes (`NOTIFY_MASK_FIELDS`) | — |
 | D | Discord ou SMTP lent | Service séparé du moteur | — |
 
 ### 4.5 SOAR et agents (F6)

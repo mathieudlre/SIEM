@@ -16,6 +16,11 @@ chrono.workspace = true
 anyhow.workspace = true
 siem-auth = { workspace = true, features = ["users"] }
 siem-audit.workspace = true
+siem-attack.workspace = true
+siem-sigma.workspace = true
+siem-correlate.workspace = true
+serde.workspace = true
+serde-saphyr.workspace = true
 rpassword = "7.5.5"
 
 [lints]

@@ -39,7 +39,7 @@ Conditions : stack démarrée depuis **plus de 5 min**, état « healthy », auc
 
 ## 3. Générateur de charge
 
-À construire au lot 9 : sous-commande `siemctl bench` (Rust), qui :
+Réalisé au lot 9 : `siemctl bench load` (Rust), orchestré par `scripts/run_bench.ps1`, qui :
 
 1. lit des **gabarits d'événements synthétiques** versionnés dans `benchmarks/templates/` (un par source : SSH, auditd, Sysmon, CloudTrail, nginx, nftables, Suricata) ;
 2. remplit les champs variables (IP de documentation RFC 5737, utilisateurs fictifs, horodatage courant) avec une **graine fixe** (reproductible) ;
@@ -57,6 +57,8 @@ Données : **uniquement synthétiques** ou publiques autorisées (OTRF Security-
 - les scénarios de `tests/correlation/` ;
 - un **bruit de fond bénin** généré (connexions réussies normales, navigation web, commandes courantes) ;
 - les scénarios d'attaque rejoués avec leur étiquette de vérité.
+
+Réalisé au lot 9 (`siemctl bench evaluate --seed 42 --benign 5000`). Écart : le MTTD par scénario n'a pas de sens hors ligne (détection instantanée) ; il est remplacé par la **latence de détection** mesurée en charge réelle. Le MTTR et le MTTA viennent des incidents (`/api/incidents/metrics`, lot 7).
 
 **Script d'évaluation** (`siemctl bench evaluate`) : apparie chaque alerte à l'étiquette de l'événement source, puis calcule par règle : VP, FP, FN, précision `VP/(VP+FP)`, rappel `VP/(VP+FN)`, et le MTTD par scénario.
 

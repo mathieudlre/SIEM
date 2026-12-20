@@ -31,6 +31,7 @@ La suite est organisée en **lots** (audit, architecture cible et roadmap dans [
 | 6b | Décisions SOAR via `siem-api` (API du SOAR fermée à tout autre client par TLS mutuel, page :9102 retirée), journal d'audit unique en base, sauvegarde `pg_dump` quotidienne testée, resynchronisation du statut dans OpenSearch | ✅ |
 | 7 | Gestion des incidents : cycle de vie à 8 états, regroupement automatique des alertes (même source ou même hôte, alertes de contexte), timeline, tâches, preuves hachées en ajout seul, rapport Markdown, MTTA et MTTR | ✅ |
 | 8 | Moteur : état de corrélation persistant (NATS KV) et point de reprise par lot, rechargement à chaud des règles, budget de temps pour la TI externe, risque cumulé par entité (RBA), IOC locaux avec expiration et décroissance (IP, domaines, SHA-256) | ✅ |
+| 9 | Couverture ATT&CK générée (`siemctl coverage`, couche ATT&CK Navigator), cycle de vie `status` des règles, mesures reproductibles (`siemctl bench evaluate` et `bench load`, premiers résultats mesurés), masquage des notifications, README allégé | ✅ |
 
 ## Architecture
 
@@ -258,164 +259,13 @@ Le principe : **une source = un fichier de transformations Vector + ses tests**.
 5. **Valider :** lancer `./scripts/test_vector.ps1`, puis `docker compose restart vector`.
 6. Si la source apporte des champs qui ont besoin d'un type précis (`ip`, `date`, `long`, `wildcard`), les ajouter à `dashboards/index-templates/siem-events.json`, puis relancer `docker compose run --rm siem-init`. Le nouveau mapping s'applique aux index créés **après** cette commande.
 
-## Le moteur de détection (Rust)
+## Le moteur de détection
 
-Workspace Cargo dans `engine/` :
+Règles **Sigma** standard (détection et corrélation) appliquées aux événements ECS, corrélation à état persistée dans NATS KV, MITRE ATT&CK officiel, threat intel (IOC locaux avec expiration, AbuseIPDB, OTX, MISP en option, dans un budget de temps), score de risque expliqué et risque cumulé par entité (RBA). Chaque règle a ses cas de test, et la couverture ATT&CK est générée.
 
-| Crate | Rôle |
-|---|---|
-| `siem-core` | Types partagés : l'événement ECS typé (`serde`), l'alerte ECS, les niveaux |
-| `siem-sigma` | Chargement des règles, mapping Sigma → ECS, calcul du logsource, évaluation. C'est une façade autour de [`rsigma`](https://github.com/timescale/rsigma) |
-| `siem-engine` | Le binaire : consommateur JetStream, écriture `_bulk` dans OpenSearch, publication sur `alerts.<niveau>`, métriques Prometheus |
-| `siem-notify` | Notifications : routage, regroupement, Discord, email |
-| `siem-soar` | Réponse : playbooks, modes, API de validation, journal, retour arrière |
-| `lab-agent` | Agent de réponse compilé dans l'image de la victime : exécute les actions, sans shell |
-| `siemctl` | Outil en ligne de commande : rejeu, mise à jour ATT&CK, validation SOAR |
-
-**Garantie « au moins une fois ».** Un lot d'événements n'est acquitté auprès de NATS qu'après l'écriture de ses alertes. En cas d'échec, il est rendu à NATS et retraité. Les identifiants d'alerte sont déterministes (UUID v5 de la règle et de l'événement), donc un retraitement ne crée jamais de doublon.
-
-**Pourquoi `rsigma` ?** Trois crates ont été évaluées sur les règles et les cas de test du dépôt :
-- `rsigma` donne les 12 verdicts corrects sur 12. Il accepte les pipelines de mapping au format pySigma et sait évaluer des corrélations.
-- `sigma-rust` donne 10 verdicts corrects sur 12 : il ne sait pas tester un champ de type tableau, comme `event.category: ["authentication"]` en ECS.
-
-La version est épinglée (`=0.31.0`) et la crate est isolée derrière `siem-sigma`.
-
-**Développer sur Windows** (Rust 1.100.1, épinglé par `engine/rust-toolchain.toml`) :
-
-```powershell
-cd engine; cargo test; cargo clippy --all-targets -- -D warnings; cargo fmt --all -- --check
-```
-
-Pour lancer le moteur hors Docker, contre la stack démarrée, il faut d'abord arrêter le conteneur, sinon les deux instances se partageraient les messages :
-
-```powershell
-docker compose stop siem-engine
-```
-
-Puis, depuis le dossier `engine` :
-
-```powershell
-$env:NATS_URL='nats://127.0.0.1:4222'; $env:OPENSEARCH_URL='https://127.0.0.1:9200'; $env:SIEM_RULES_ROOT='..\rules'; $env:LOG_FORMAT='text'; $env:NATS_PASSWORD=(Select-String -Path ..\.env -Pattern '^NATS_ENGINE_PASSWORD=(.*)').Matches.Groups[1].Value; $env:OPENSEARCH_PASSWORD=(Select-String -Path ..\.env -Pattern '^OPENSEARCH_ADMIN_PASSWORD=(.*)').Matches.Groups[1].Value; cargo run -p siem-engine
-```
-
-**Vérification de bout en bout :** `./scripts/check_phase2.ps1`.
-
-## Ajouter une règle de détection
-
-1. **Écrire la règle** dans `rules/sigma/<plateforme>/<nom>.yml`, au [format Sigma](https://sigmahq.io/docs/basics/rules.html). Plusieurs champs sont obligatoires ici :
-   - `id` : un UUID, qui sert d'identifiant stable aux alertes ;
-   - `level` : il donne la sévérité de l'alerte ;
-   - `logsource` ;
-   - les tags `attack.<tactique>` et `attack.t<numéro>`, qui alimentent `threat.*` dans l'alerte.
-2. **Choisir les noms de champs.** Deux possibilités :
-   - les champs **Sigma standard** (`CommandLine`, `Image`, `User`…), traduits en ECS par `rules/mappings/ecs.yml`. Si un champ manque dans ce fichier, il faut l'y ajouter ;
-   - ou directement des champs **ECS** (`event.outcome`, `source.ip`…), qui traversent le mapping sans être modifiés.
-3. **Vérifier que le logsource est calculé.** Le moteur ne compare une règle qu'aux événements dont le logsource est compatible, et ce logsource est calculé avec `rules/mappings/logsources.yml`. Pour un nouveau type de source, il faut y ajouter une entrée.
-4. **Écrire les tests** dans `tests/detection/<nom>/` :
-   - au moins un `match_*.json`, un événement ECS qui doit déclencher la règle ;
-   - au moins un `nomatch_*.json`, un événement proche qui ne doit pas la déclencher.
-
-   **`cargo test` échoue si une règle n'a pas ses deux types de tests.**
-5. **Valider et recharger :**
-
-```powershell
-cd engine; cargo test -p siem-sigma
-```
-
-```powershell
-docker compose restart siem-engine
-```
-
-Les règles sont montées en lecture seule dans le conteneur : pas besoin de reconstruire l'image.
-
-Si une règle est invalide, n'a pas d'`id`, ou a le même `id` qu'une autre, **le moteur refuse de démarrer.** Une règle perdue sans bruit serait un angle mort. L'erreur se lit avec `docker compose logs siem-engine`.
-
-## Corrélation, ATT&CK et threat intel
-
-### Corrélation avec état (`siem-correlate`)
-
-Les règles de corrélation suivent la [spécification Sigma](https://github.com/SigmaHQ/sigma-specification/blob/main/specification/sigma-correlation-rules-specification.md) et sont rangées dans `rules/sigma/correlation/`. Leur **lecture** est confiée à `rsigma-parser`, qui gère ce format standard. Le **moteur à état**, lui, est écrit dans `siem-correlate` : c'est la partie maison.
-
-| Type | Ce qui est compté, par entité (`group-by`) | Règle du lab |
-|---|---|---|
-| `event_count` | Le nombre de déclenchements dans la fenêtre | `bruteforce_auth` : 5 échecs d'authentification en 5 min, par `source.ip`, toutes sources confondues |
-| `value_count` | Le nombre de valeurs **distinctes** d'un champ | `port_scan_firewall` : 20 ports distincts refusés en 1 min |
-| `temporal_ordered` | Des règles vues **dans l'ordre** | `bruteforce_then_success` : un bruteforce **puis** une connexion réussie, en 15 min |
-| `temporal` | Des règles vues dans n'importe quel ordre | (disponible) |
-
-Les choix de comportement :
-
-- **Le temps de référence est celui de l'événement** (`@timestamp`). Un rejeu ou un retard de traitement est donc corrélé correctement.
-- **Une règle de base reste muette** quand une corrélation la référence avec `generate: false` (la valeur par défaut). C'est le cas de `auth_failure_any`, `auth_success_any` et `firewall_connection_denied` : un échec isolé ne produit pas d'alerte.
-- **Une corrélation émet toujours son alerte**, même quand une autre la référence (chaînage). L'alerte « bruteforce » reste utile seule.
-- **Un groupe qui vient de se déclencher se tait pendant une fenêtre.** Une attaque qui dure 10 minutes donne deux alertes de bruteforce, et non une tous les 5 échecs.
-- **La mémoire est bornée** : au plus `CORRELATION_MAX_GROUPS` groupes (100 000 par défaut), et les fenêtres expirées sont purgées. On le surveille avec les métriques `siem_correlation_groups` et `siem_correlation_groups_dropped`.
-- **Limite connue : l'état est en mémoire.** Un redémarrage du moteur repart de zéro. Et si un lot est retraité après un échec d'écriture, ses événements peuvent être comptés deux fois. La phase 7 pourra persister l'état dans NATS KV.
-
-Les scénarios de test sont dans `tests/correlation/<scénario>/` : un fichier `events.json` et un fichier `expect.yml`. Ils incluent des cas négatifs : des échecs trop espacés dans le temps, des échecs venant de 8 IP différentes, et le même port refusé 40 fois.
-
-### MITRE ATT&CK (`siem-attack`)
-
-Chaque alerte reçoit les identifiants, les noms et les URL officiels de ses techniques, sous-techniques et tactiques (champs ECS `threat.*`). Ils viennent du catalogue `rules/attack/enterprise-attack.json` (**ATT&CK v20.1**). Pour régénérer ce catalogue depuis le bundle STIX de MITRE, depuis le dossier `engine` :
-
-```powershell
-cargo run -q --release -p siemctl -- attack-update --version 20.1
-```
-
-**ATT&CK v20 a réorganisé l'ancienne tactique Defense Evasion :**
-- TA0005 s'appelle désormais **Stealth** ;
-- la nouvelle tactique **TA0112, Defense Impairment**, regroupe la désactivation des défenses ;
-- 149 techniques ont été révoquées. Par exemple, `T1562.008` est devenue `T1685.002`.
-
-Le moteur **traduit automatiquement** les tags anciens des règles communautaires (SigmaHQ) : techniques révoquées et tactiques renommées. En revanche, les règles du dépôt doivent être à jour : un test le vérifie (`cargo test -p siem-attack`).
-
-**Le score de risque** (`event.risk_score`, de 0 à 100) se calcule en partant d'une base qui dépend du niveau de la règle, puis en ajoutant des bonus :
-
-| Facteur | Bonus |
-|---|---|
-| Une IP de l'alerte est connue comme malveillante | +15 |
-| L'alerte vient d'une corrélation | +10 |
-| L'alerte touche un actif critique | +10 |
-
-Le total est plafonné à 100. Le modèle et la liste des actifs critiques se règlent dans `rules/attack/risk.yml`. Chaque alerte explique son score dans `siem.risk_factors`.
-
-### Threat intel (`siem-intel`)
-
-| Source | Utilisation | Configuration |
-|---|---|---|
-| IOC locaux | Sur **chaque événement**, avant les règles Sigma (sans réseau) | `rules/intel/local_iocs.yml` (adresses ou plages CIDR) |
-| AbuseIPDB | Sur les **alertes**, avec un quota de 1 000 requêtes par jour réparti par heure | `ABUSEIPDB_API_KEY` dans `.env` ([clé gratuite](https://www.abuseipdb.com/register)) |
-| AlienVault OTX | Sur les **alertes** | `OTX_API_KEY` ([clé gratuite](https://otx.alienvault.com/)) |
-| MISP | Sur les **alertes** (une instance MISP existante) | `MISP_URL`, `MISP_API_KEY` |
-
-Un fournisseur dont la clé est vide est désactivé. Le lab fonctionne entièrement avec les seuls IOC locaux.
-
-Les verdicts des fournisseurs externes sont mis en **cache** : 24 h pour une IP malveillante, 6 h pour une IP propre. Ce cache alimente aussi la détection des événements suivants. **Aucune adresse privée, de documentation ou de bouclage n'est jamais envoyée à un tiers.**
-
-Un événement dont une IP est connue reçoit les champs `siem.intel.matched_fields` et, en plus de son logsource habituel, le logsource `category: threat_intel`. Deux règles s'en servent : « connexion **réussie** depuis une IP malveillante » et « connexion sortante vers une IP malveillante ».
-
-**Vérification de bout en bout :** `./scripts/check_phase4.ps1`. Le script lance un vrai bruteforce SSH (hydra) qui trouve le mot de passe, un vrai scan de ports, et rejoue les échantillons Windows, AWS et M365.
-
-## Ajouter une corrélation
-
-1. **Vérifier que les règles d'entrée existent** et qu'elles portent un `name:`. Le plus simple est une règle de base `level: informational`, comme celles de `rules/sigma/generic/`.
-2. **Écrire la corrélation** dans `rules/sigma/correlation/<nom>.yml`, avec :
-   - un bloc `correlation:` qui précise `type`, `rules`, `group-by`, `timespan` et `condition` (le seuil, plus `field` pour `value_count`) ;
-   - un `id`, un `level` et des tags ATT&CK.
-
-   Le moteur **refuse de démarrer** si la corrélation référence une règle inconnue ou utilise un type qu'il ne sait pas évaluer (`value_sum`, `aliases`…).
-3. **Ajouter au moins un scénario positif et un scénario négatif** dans `tests/correlation/<scénario>/` : un fichier `events.json` (des événements ECS horodatés) et un fichier `expect.yml` (le nombre d'alertes attendu par corrélation).
-4. **Valider, puis recharger le moteur.** Depuis le dossier `engine` :
-
-```powershell
-cargo test -p siem-correlate
-```
-
-Puis, depuis la racine du dépôt :
-
-```powershell
-docker compose restart siem-engine
-```
+- Fonctionnement, ajout d'une règle ou d'une corrélation : [docs/DETECTION_ENGINE.md](docs/DETECTION_ENGINE.md)
+- Corrélation, état persistant, IOC : [docs/CORRELATION_ENGINE.md](docs/CORRELATION_ENGINE.md) ; risque : [docs/RISK_ENGINE.md](docs/RISK_ENGINE.md)
+- Couverture ATT&CK : [docs/COVERAGE.md](docs/COVERAGE.md) (couche ATT&CK Navigator incluse) ; mesures : [docs/BENCHMARKS.md](docs/BENCHMARKS.md)
 
 ## Notifications et dashboards
 
@@ -479,109 +329,9 @@ Une modification faite à la souris dans l'interface est **écrasée** au procha
 
 ## Réponse automatisée (SOAR)
 
-Le service `siem-soar` lit les alertes sur NATS, avec son propre compte en lecture seule. Pour chaque alerte, il cherche les playbooks qui la concernent et **propose** leurs actions. Une action n'est exécutée que par un **agent** installé sur la machine visée : `lab-agent`, sur `victim-linux`.
+Des playbooks proposent des actions de réponse (bloquer une IP, verrouiller un compte, isoler un hôte) exécutées par un agent du lab, en TLS mutuel. Trois modes, du plus prudent au plus permissif : `dry-run` (défaut), `approval`, `auto` ; l'isolement exige deux approbateurs distincts ; chaque décision est signée par un compte nominatif dans `siem-api` et inscrite au journal d'audit en base. Tout se défait (retour arrière).
 
-### Les trois modes
-
-| Mode | Ce qui se passe |
-|---|---|
-| `dry-run` | Rien n'est exécuté. L'action est journalisée avec le statut `simulated` (« aurait pu bloquer… ») |
-| `approval` | L'action attend la décision d'un analyste (`pending_approval`). Sans décision dans le délai `SOAR_APPROVAL_TTL_SECS` (1 h), elle expire |
-| `auto` | L'action est exécutée immédiatement, sauf une action **sensible** (isolement), qui exige toujours deux approbations |
-
-Le **mode effectif** d'une action est le **plus prudent** des deux réglages : celui du playbook et le plafond global `SOAR_MAX_MODE` de `.env`. Ce plafond vaut `dry-run` par défaut : **tant qu'on n'y touche pas, rien n'est jamais exécuté**, quel que soit le mode écrit dans les playbooks. Le plafond s'applique aussi au moment de l'approbation : une action proposée en `approval` ne peut plus être exécutée si le plafond est redescendu à `dry-run`.
-
-Pour essayer le mode `approval` sans modifier `.env`, le temps d'une session PowerShell :
-
-```powershell
-$env:SOAR_MAX_MODE = 'approval'; docker compose up -d siem-soar
-```
-
-Et pour revenir au réglage de `.env` :
-
-```powershell
-Remove-Item env:SOAR_MAX_MODE; docker compose up -d siem-soar
-```
-
-### Les actions du lab
-
-| Action (`type`) | Effet sur `victim-linux` | Retour arrière |
-|---|---|---|
-| `block_ip` | L'IP est ajoutée au set `blocklist4` du firewall, **avec une expiration** (`duration`, 1 h par défaut, entre 1 min et 7 jours) | L'IP est retirée du set |
-| `disable_account` | Compte local : verrouillé (`usermod -L`), et ses sessions sont fermées. Compte de l'**annuaire simulé** (`administrator`, `bob`, `svc-backup2`, `dev-alice`) : marqué désactivé, comme dans un AD | Compte réactivé |
-| `isolate_host` | **Quarantaine nftables** : tout le trafic est coupé, sessions établies comprises, **sauf** le canal de gestion (le SOAR, pour lever l'isolement) et l'envoi des logs vers Vector | Table de quarantaine supprimée |
-
-**Ce que l'agent refuse, même avec le bon jeton** : bloquer l'IP de Vector, du SOAR ou de `127.0.0.1` ; désactiver `root` ; recevoir un ordre d'une autre adresse que celle de `siem-soar`. Les cibles (IP, nom de compte) sont validées par le SOAR, puis une seconde fois par l'agent, et les commandes sont lancées **sans shell** : une alerte forgée ne peut pas injecter de commande. Chaque action est inscrite dans le syslog de la victime, donc dans le SIEM.
-
-### Valider une action
-
-Chaque personne a **son compte** (lot 4) : la décision est signée par l'identité authentifiée et inscrite dans un **journal d'audit chaîné**. Détails : [docs/SOAR.md](docs/SOAR.md).
-
-Créer un compte, depuis le dossier `engine` (mot de passe demandé sans écho, jeton d'API affiché une seule fois) :
-
-```powershell
-cargo run -q -p siemctl -- user add alice --role responder
-```
-
-- **Dans le navigateur** : http://localhost:9104 (siem-api, section « Actions de réponse »), page de connexion, puis boutons *Approuver*, *Refuser* ou *Retour arrière* selon le statut et le rôle. Un `viewer` voit les actions sans pouvoir décider.
-- **En ligne de commande**, avec le jeton personnel :
-
-```powershell
-$env:SIEM_API_TOKEN = '<jeton>'; cargo run -q -p siemctl -- soar list --status pending_approval
-```
-
-```powershell
-cargo run -q -p siemctl -- soar approve <id>
-```
-
-Les autres sous-commandes sont `show <id>` (l'action et son historique), `reject <id>` et `rollback <id>`.
-
-**Isolement d'un hôte (quatre yeux)** : `isolate_host` exige les approbations de **deux personnes distinctes** ; la première laisse l'action en attente (« 1/2 »), et la même personne ne peut pas approuver deux fois.
-
-**Journal d'audit** : connexions, refus et décisions, dans l'index `siem-audit`, chaînés par SHA-256. Vérification :
-
-```powershell
-cargo run -q -p siemctl -- audit verify
-```
-
-**Le journal** est l'index OpenSearch `siem-soar-actions` : un document par action, avec son historique complet (proposée, approuvée par…, exécutée, défaite). C'est la source de vérité : une action en attente survit au redémarrage du service. L'identifiant d'une action dérive du playbook et de l'alerte : une alerte livrée deux fois par NATS ne propose pas deux fois la même action.
-
-**Vérification de bout en bout** : `./scripts/check_phase6.ps1`. Le script vérifie d'abord le `dry-run`, puis passe **temporairement** en `approval`. Il lance un vrai bruteforce avec hydra et approuve le blocage et la désactivation proposés. Il constate leurs effets (port SSH filtré, compte verrouillé), puis les défait. Il fait ensuite de même avec l'isolement d'hôte, en vérifiant que les logs arrivent toujours pendant la quarantaine. Il revient enfin en `dry-run` et contrôle que **rien ne reste appliqué**. Il faut **15 minutes entre deux exécutions**, le délai de silence des corrélations de bruteforce.
-
-## Ajouter un playbook
-
-1. **Écrire le playbook** dans `playbooks/<id>.yml` :
-
-```yaml
-id: block-bruteforce-source            # unique ; sert à calculer l'identifiant des actions
-name: Bloquer l'IP source d'un bruteforce
-description: ...
-enabled: true
-mode: approval                         # dry-run | approval | auto (plafonné par SOAR_MAX_MODE)
-trigger:
-  rules:                               # name: ou id: de règles Sigma ou de corrélations
-    - bruteforce_auth
-    - bruteforce_then_success
-  min_level: medium                    # facultatif
-  conditions:                          # facultatif : champ de l'alerte -> valeurs acceptées
-    host.name: [victim-linux]
-actions:
-  - type: block_ip                     # block_ip | disable_account | isolate_host
-    agent: victim-linux                # un agent déclaré dans SOAR_AGENTS
-    target_field: source.ip            # champ de l'alerte qui donne la cible
-    duration: 1h                       # block_ip seulement : s, m, h ou d
-```
-
-   Un champ inconnu (une faute de frappe comme `targetfield`) est **refusé**, ainsi qu'une règle ou un agent qui n'existe pas. `isolate_host` vise toujours l'hôte de l'alerte (`host.name`), qui doit être celui de l'agent.
-2. **Recharger le SOAR** : `docker compose restart siem-soar`. Les logs listent chaque playbook avec son mode effectif :
-
-```powershell
-docker compose logs siem-soar | Select-String 'playbook chargé'
-```
-
-3. **Le tester en `dry-run`** : déclencher l'alerte, puis lire `cargo run -q -p siemctl -- soar list`. L'action apparaît avec le statut `simulated`. Si la cible est invalide (champ absent de l'alerte), l'action apparaît en `failed` avec la raison.
-
-Une **nouvelle sorte d'action** demande deux modifications : l'agent (`engine/crates/lab-agent`, une route et sa commande inverse) et `ActionKind` dans `siem-soar`.
+Modes, actions, validation, playbooks et journal d'audit : [docs/SOAR.md](docs/SOAR.md).
 
 ## Triage des alertes (siem-api)
 
@@ -610,106 +360,7 @@ Détails, copie hors du poste et liste des alertes : [docs/DEPLOYMENT.md](docs/D
 
 ## Tests et durcissement
 
-### Les tests
-
-Les contrôles automatiques (tests, lint, Vector, audit des dépendances, secrets, scan des images) tournent aussi en **intégration continue** à chaque push : voir [docs/TESTING.md](docs/TESTING.md). Politique de sécurité : [SECURITY.md](SECURITY.md) ; contribution : [CONTRIBUTING.md](CONTRIBUTING.md).
-
-Depuis le dossier `engine` :
-
-```powershell
-cargo test
-```
-
-| Niveau | Où | Ce qui est garanti |
-|---|---|---|
-| Règles de détection | `tests/detection/<règle>/match_*.json`, `nomatch_*.json` | **Chaque** règle a au moins un événement qui la déclenche et un qui ne doit pas. Une règle ajoutée sans ses deux cas fait échouer `cargo test` |
-| Fonctionnalités Sigma | `engine/crates/siem-sigma/tests/sigma_features.rs` | Chaque **type** de détection, isolément : valeur exacte, listes, jokers, `contains`, `startswith`, `endswith`, `contains\|all`, `re`, `cidr`, `base64offset`, `gt`, champ tableau, `null`, `and not`, `1 of`, `all of`, parenthèses, logsource |
-| Corrélations | `tests/correlation/<scénario>/` | **Chaque** corrélation a un scénario où elle se déclenche et un où elle reste muette (fenêtre glissante, entité distincte, ordre de la séquence…) |
-| Moteurs internes | tests unitaires de chaque crate | Fenêtres, silence après déclenchement, chaînage, risque, ATT&CK, threat intel (serveurs simulés), notifications, playbooks, agent |
-| Normalisation | `collectors/vector/tests/` | Chaque parseur produit l'ECS attendu (`./scripts/test_vector.ps1`) |
-
-`cargo clippy --all-targets -- -D warnings` et `cargo fmt --check` ne doivent rien signaler.
-
-### Simuler des attaques
-
-```powershell
-bash scripts/simulate_attacks.sh
-```
-
-Le script s'inspire d'[Atomic Red Team](https://github.com/redcanaryco/atomic-red-team) : un test court par technique ATT&CK, puis le résumé des alertes produites.
-
-| Scénario | Technique | Méthode |
-|---|---|---|
-| `bruteforce` | T1110.001 | **Réel** : hydra, de l'attaquant vers `victim-linux` |
-| `portscan` | T1046 | **Réel** : nmap |
-| `powershell` | T1059.001 | Rejeu Sysmon : PowerShell `-Enc` |
-| `ad-account` | T1136.002 | Rejeu Security 4720 |
-| `malicious-ip` | T1078 | Rejeu : échecs puis succès depuis une IP d'IOC |
-| `cloudtrail` | T1685.002 | Rejeu CloudTrail : `StopLogging`, `DeleteTrail` |
-
-On peut n'en lancer que certains : `bash scripts/simulate_attacks.sh portscan cloudtrail`. **Aucune cible n'est paramétrable.** Avant de commencer, le script vérifie le label `siem.lab=true` de l'attaquant et de la victime, ainsi que le caractère `internal` du réseau `siem-lab`. Il ne demande que `bash` (Git Bash sous Windows) et `docker` : `curl` et `jq` viennent de l'image `siem-lab/init`.
-
-### TLS : une autorité de certification pour le lab
-
-Le service `certs-init` crée au premier démarrage une **CA du lab** et les certificats d'OpenSearch, puis (lot 3) ceux du TLS interne, dans le volume Docker `certs`. Il les renouvelle seul lorsqu'il reste moins de 30 jours de validité. **Aucune clé privée n'est dans git**, et chaque service ne monte que ce dont il a besoin :
-
-| Sous-dossier du volume | Contenu | Monté par |
-|---|---|---|
-| `public/` | Certificat de la CA | Vector, moteur, SOAR, Dashboards (pour **vérifier** OpenSearch) |
-| `opensearch/` | Certificat et clé du nœud | OpenSearch |
-| `admin/` | Certificat du super-administrateur ; aussi client NATS de l'initialisation | `siem-init` seulement |
-| `nats/` | Certificat serveur NATS | NATS |
-| `vector/` | Certificat serveur de l'entrée de rejeu, certificat client NATS | Vector |
-| `engine/`, `notify/`, `soar/` | Certificat client de chaque service (identité = nom du service dans le `subjectAltName`) | Le service concerné (UID 10001) |
-| `lab-agent/` | Certificat serveur de l'agent | `victim-linux` |
-| `private/` | Clé de la CA | `certs-init` seulement |
-
-**TLS mutuel interne (lot 3, [ADR-0007](docs/adr/0007-mtls-interne.md))** :
-
-| Canal | Avant | Maintenant |
-|---|---|---|
-| Services → NATS | En clair, mot de passe | TLS 1.3, certificat client **exigé** (`verify: true`) **et** mot de passe |
-| SOAR → `lab-agent` (réseau du lab, où se trouve l'attaquant) | HTTP, jeton + filtrage d'adresse | HTTPS, certificat client de la CA du lab portant l'identité `siem-soar`, **puis** jeton et filtrage d'adresse |
-| `siemctl` / `simulate_attacks.sh` → rejeu Vector | HTTP, mot de passe | HTTPS (certificat de Vector vérifié), mot de passe |
-
-Sans certificat client, l'agent ferme la connexion pendant la poignée de main TLS : le jeton n'est même pas lu. Un certificat du lab au nom d'un autre service (moteur, Vector…) est refusé aussi. Les certificats sont lus au démarrage des services : après un renouvellement par `certs-init`, redémarrer la pile.
-
-Les certificats de démo d'OpenSearch (`DISABLE_INSTALL_DEMO_CONFIG=true`) et toutes les options « ne pas vérifier le certificat » ont disparu. Pour interroger l'API depuis Windows en vérifiant le certificat :
-
-```powershell
-docker compose cp opensearch:/usr/share/opensearch/config/certs/ca.crt ./lab-ca.crt
-```
-
-```powershell
-curl.exe --cacert lab-ca.crt -u admin https://localhost:9200/_cluster/health
-```
-
-(`lab-ca.crt` est ignoré par git.)
-
-### Comptes OpenSearch
-
-| Compte | Utilisé par | Droits |
-|---|---|---|
-| `admin` | Toi (Dashboards, scripts de vérification) | Tous |
-| `siem-vector` | Vector | Écrire dans `siem-events-*` |
-| `siem-engine` | Moteur | Écrire dans `siem-alerts-*` et `siem-health-*` |
-| `siem-soar` | SOAR | Lire et écrire `siem-soar-actions` |
-| `kibanaserver` | Serveur Dashboards | Rôle `kibana_server`. Le nom est imposé par OpenSearch, mais le mot de passe de démo (public) est remplacé par `OPENSEARCH_DASHBOARDS_PASSWORD` |
-| (certificat `siem-admin`) | `siem-init` | Super-administrateur : seul à pouvoir modifier les comptes réservés |
-| (comptes nominatifs, lot 4) | Analystes, via Dashboards | `soc_analyst` : lecture des données du SIEM ; `soc_engineer` : idem + journal d'audit. Création : `./scripts/add_os_user.ps1 -Name alice -Role soc_analyst` |
-
-`siem-init` crée ces comptes à chaque démarrage (c'est idempotent) et **supprime les autres comptes de la configuration de démo** (`readall`, `logstash`, `kibanaro`…), dont les mots de passe sont publics. Si Vector était compromis, il ne pourrait donc ni forger d'alertes, ni lire les comptes, ni supprimer d'index.
-
-### Conteneurs durcis
-
-| Services | Mesures |
-|---|---|
-| `siem-engine`, `siem-notify`, `siem-soar` | Utilisateur **non root** (UID 10001, fichiers système en lecture seule pour lui), **aucune capacité Linux** (`cap_drop: ALL`), pas d'élévation de privilèges (`no-new-privileges`) |
-| `prometheus`, `mailpit` | Aucune capacité, pas d'élévation |
-| `opensearch`, `opensearch-dashboards`, `nats`, `vector` | Pas d'élévation |
-| Tous | Ports liés à `127.0.0.1`, mémoire plafonnée, journaux Docker limités à 30 Mo |
-
-**Vérification de bout en bout** : `./scripts/check_phase7.ps1`. Le script lance les tests, vérifie la chaîne de certificats, refuse les identifiants de démo, teste les droits de chaque compte et l'écriture dans les conteneurs. Il cherche aussi chaque secret de `.env` dans les fichiers versionnés, puis relance deux attaques.
+Tests Rust (règles, corrélation, Sigma, SOAR, API sur PostgreSQL), tests Vector, tests promtool, et scripts de bout en bout sur le lab (`scripts/check_*.ps1`) ; TLS mutuel interne avec une CA du lab, comptes de service au moindre privilège, conteneurs non root sans capacité. Détails et commandes : [docs/TESTING.md](docs/TESTING.md) ; politique de sécurité : [SECURITY.md](SECURITY.md).
 
 ### Limites connues
 
