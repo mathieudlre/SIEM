@@ -62,6 +62,14 @@ cargo run -q -p siemctl -- user add <nom> --role responder
 
 L'ancienne clé `SOAR_API_TOKEN` de `.env` n'est plus lue. Pour Dashboards, des comptes analystes nominatifs se créent avec `./scripts/add_os_user.ps1` (voir [SOAR.md](SOAR.md)).
 
+**Passage au lot 6a (plan de contrôle).** Lancer d'abord `./scripts/init_env.ps1` : il ajoute 5 secrets (PostgreSQL, comptes OpenSearch et NATS de `siem-api`). Après `build` et `up -d`, redémarrer NATS, dont la configuration (nouveau compte `api`) est montée depuis le dépôt :
+
+```powershell
+docker compose restart nats
+```
+
+Les mots de passe PostgreSQL sont fixés **à la création** de la base (volume `pg-data`) ; les changer ensuite dans `.env` ne suffit pas, il faut aussi `ALTER ROLE` dans PostgreSQL. Au premier démarrage, `siem-api` reprend les alertes des 7 derniers jours depuis NATS.
+
 **Passage au lot 5 (qualité d'ingestion).** Après `build` et `up -d`, redémarrer NATS et Vector, dont les configurations sont montées depuis le dépôt (Compose ne les recharge pas seul) :
 
 ```powershell
@@ -155,4 +163,5 @@ puis `docker compose restart prometheus`.
 | 9090 | Prometheus |
 | 9100, 9101 | Métriques du moteur et du notificateur |
 | 9102 | Page et API de validation SOAR |
+| 9104, 9105 | siem-api : interface de triage et API ; métriques |
 | 8025 | Mailpit (emails du lab) |

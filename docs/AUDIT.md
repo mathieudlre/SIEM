@@ -232,6 +232,8 @@ Gravité : **Critique / Élevée / Moyenne / Faible**, évaluée **dans le modè
 | FUN-09 | **Aucune IA** : ni détection d'anomalies, ni UEBA, ni assistant | [V] | — (P2) |
 | FUN-10 | **Pas de multi-tenant** | [V] | Non pertinent pour un lab (YAGNI) |
 
+**Statuts (2026-12-19)** : FUN-01 traité au lot 6a (statut, verdict, assignation dans `siem-api` ; les commentaires viennent avec les incidents, lot 7) ; FUN-03 traité au lot 6a (API REST, recherche bornée, contrat OpenAPI) ; FUN-08 traité au lot 5 (validation stricte, stream DLQ).
+
 ### 5.4 Qualité, tests, documentation
 
 | ID | Constat | Statut |

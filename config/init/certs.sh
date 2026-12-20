@@ -11,7 +11,7 @@
 #   admin/{admin.crt,admin.key,ca.crt}    super-administrateur OpenSearch ; client NATS de siem-init
 #   nats/{server.crt,server.key,ca.crt}    serveur NATS (TLS, certificat client exigé)
 #   vector/{replay.*,client.*,ca.crt}      entrée de rejeu HTTPS ; client NATS de Vector
-#   engine|notify|soar/{client.*,ca.crt}    client NATS de chaque service (soar : aussi
+#   engine|notify|soar|api/{client.*,ca.crt} client NATS de chaque service (soar : aussi
 #                                         client de lab-agent, identité « siem-soar »)
 #   lab-agent/{server.crt,server.key,ca.crt} API HTTPS de lab-agent (victim-linux)
 #
@@ -23,7 +23,7 @@ SUBJ="/O=SIEM-lab/OU=lab"
 log() { echo "[certs] $*"; }
 
 umask 077
-SERVICES="nats vector engine notify soar lab-agent"
+SERVICES="nats vector engine notify soar api lab-agent"
 mkdir -p "$D/private" "$D/public" "$D/opensearch" "$D/admin"
 for s in $SERVICES; do mkdir -p "$D/$s"; done
 
@@ -75,6 +75,7 @@ issue vector client vector "clientAuth" "DNS:vector"
 issue engine client siem-engine "clientAuth" "DNS:siem-engine"
 issue notify client siem-notify "clientAuth" "DNS:siem-notify"
 issue soar client siem-soar "clientAuth" "DNS:siem-soar"
+issue api client siem-api "clientAuth" "DNS:siem-api"
 
 cp "$D/public/ca.crt" "$D/opensearch/ca.crt"
 cp "$D/public/ca.crt" "$D/admin/ca.crt"
@@ -95,5 +96,5 @@ for s in $SERVICES; do
   chmod 644 "$D/$s/"*.crt
   chmod 600 "$D/$s/"*.key
 done
-for s in engine notify soar; do chown -R 10001:10001 "$D/$s"; done
+for s in engine notify soar api; do chown -R 10001:10001 "$D/$s"; done
 log "certificats prêts"

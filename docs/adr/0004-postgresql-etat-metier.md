@@ -31,3 +31,11 @@ Ajouter **PostgreSQL** comme **plan de contrôle** :
 - Tests d'intégration `sqlx` sur une base éphémère en CI.
 - Test de concurrence : deux transitions simultanées sur la même alerte → une seule réussit.
 - Restauration d'un `pg_dump` dans une base vide, comparaison des comptes.
+
+## Mise en œuvre (lot 6a, 2026-12-19)
+- Service `postgres` (17, image épinglée), réseau interne `siem-control`, volume `pg-data`, **non exposé** sur le poste ; ~42 Mo mesurés pour ~500 alertes.
+- Tables de ce lot : `alert_state` et `audit_log`. Les tables d'incidents (`incident`, `incident_alert`, `comment`, `evidence`, `task`) et `ai_analysis` viendront avec les lots 7 et 12 (YAGNI).
+- Comptes : `siem_migrate` (propriétaire, migrations seulement, conteneur one-shot `siem-api-migrate`) et `siem_api` (DML limité, **aucun droit DDL**), créés par `config/postgres/01-comptes.sh` à la création de la base.
+- Requêtes écrites à la main avec `sqlx` 0.9, **constantes** (composées avec `concat!`) : aucune requête SQL n'est construite à l'exécution ; migrations embarquées (`sqlx::migrate!`).
+- Concurrence : `SELECT … FOR UPDATE` + contrôle de version : une seule de deux transitions simultanées réussit (testé en base et sur le lab).
+- **Écarts** : connexion à PostgreSQL **sans TLS** sur le réseau interne (DEBT-18) ; `pg_dump` dans les sauvegardes et resynchronisation OpenSearch : lot 6b.

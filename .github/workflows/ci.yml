@@ -45,6 +45,36 @@ jobs:
       # Inclut la règle « chaque règle Sigma a un cas positif ET un cas négatif »
       - run: cargo test --locked --workspace
 
+  # Tests du plan de contrôle sur un VRAI PostgreSQL (bases éphémères créées et
+  # supprimées par chaque test) : transitions, concurrence, journal en ajout seul.
+  # Sans base, ces tests sont sautés dans le job « rust ».
+  api-db:
+    name: siem-api sur PostgreSQL (intégration)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: engine
+    services:
+      postgres:
+        image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+        env:
+          POSTGRES_PASSWORD: ci-test-only
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      SIEM_TEST_DATABASE_URL: postgres://postgres:ci-test-only@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: engine
+      - run: cargo test --locked -p siem-api
+
   dependencies:
     name: Dépendances Rust (avis, licences, sources)
     runs-on: ubuntu-24.04
@@ -130,6 +160,7 @@ jobs:
           - { name: siem-engine, context: engine, bin: siem-engine }
           - { name: siem-notify, context: engine, bin: siem-notify }
           - { name: siem-soar, context: engine, bin: siem-soar }
+          - { name: siem-api, context: engine, bin: siem-api }
           - { name: init, context: config/init, bin: "" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

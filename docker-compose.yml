@@ -178,6 +178,7 @@ services:
       - NATS_ENGINE_PASSWORD=${NATS_ENGINE_PASSWORD:?définir NATS_ENGINE_PASSWORD dans .env}
       - NATS_NOTIFIER_PASSWORD=${NATS_NOTIFIER_PASSWORD:?définir NATS_NOTIFIER_PASSWORD dans .env}
       - NATS_SOAR_PASSWORD=${NATS_SOAR_PASSWORD:?définir NATS_SOAR_PASSWORD dans .env}
+      - NATS_API_PASSWORD=${NATS_API_PASSWORD:?définir NATS_API_PASSWORD dans .env (./scripts/init_env.ps1)}
     mem_limit: 256m
     volumes:
       - ./config/nats/nats-server.conf:/etc/nats/nats-server.conf:ro
@@ -215,6 +216,7 @@ services:
       - OPENSEARCH_ENGINE_PASSWORD=${OPENSEARCH_ENGINE_PASSWORD:?définir OPENSEARCH_ENGINE_PASSWORD dans .env}
       - OPENSEARCH_SOAR_PASSWORD=${OPENSEARCH_SOAR_PASSWORD:?définir OPENSEARCH_SOAR_PASSWORD dans .env}
       - OPENSEARCH_DASHBOARDS_PASSWORD=${OPENSEARCH_DASHBOARDS_PASSWORD:?définir OPENSEARCH_DASHBOARDS_PASSWORD dans .env}
+      - OPENSEARCH_API_PASSWORD=${OPENSEARCH_API_PASSWORD:?définir OPENSEARCH_API_PASSWORD dans .env (./scripts/init_env.ps1)}
       - NATS_ADMIN_PASSWORD=${NATS_ADMIN_PASSWORD:?définir NATS_ADMIN_PASSWORD dans .env (./scripts/init_env.ps1)}
       - EVENTS_RETENTION_DAYS=${EVENTS_RETENTION_DAYS:-14}
       - EVENTS_STREAM_MAX_AGE=${EVENTS_STREAM_MAX_AGE:-24h}
@@ -466,6 +468,112 @@ services:
     restart: unless-stopped
     logging: *default-logging
 
+  # ---------------------------------------------------------------------------
+  # Plan de contrôle (lot 6) : PostgreSQL (état des alertes, journal d'audit) et
+  # siem-api (API REST, interface de triage). Réseau interne « siem-control » :
+  # seul siem-api joint la base ; la base n'est pas exposée sur le poste.
+  # ---------------------------------------------------------------------------
+  postgres:
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    container_name: siem-postgres
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      - POSTGRES_DB=siem
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD_FILE=/run/secrets/pg_admin_password
+    secrets:
+      - pg_admin_password
+      - pg_migrate_password
+      - pg_api_password
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      - ./config/postgres/01-comptes.sh:/docker-entrypoint-initdb.d/01-comptes.sh:ro
+    mem_limit: 256m
+    networks: [siem-control]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d siem"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    logging: *default-logging
+
+  # Migrations du schéma (one-shot), avec le compte propriétaire des tables
+  siem-api-migrate:
+    build:
+      context: ./engine
+      args:
+        BIN: siem-api
+    image: siem-lab/api:dev
+    container_name: siem-api-migrate
+    <<: *hardened
+    command: ["migrate"]
+    environment:
+      - PG_HOST=postgres
+      - PG_MIGRATE_USER=siem_migrate
+      - PG_MIGRATE_PASSWORD_FILE=/run/secrets/pg_migrate_password
+    secrets:
+      - pg_migrate_password
+    mem_limit: 64m
+    networks: [siem-control]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    logging: *default-logging
+
+  siem-api:
+    image: siem-lab/api:dev
+    container_name: siem-api
+    <<: *hardened
+    environment:
+      - PG_HOST=postgres
+      - PG_USER=siem_api                     # aucun droit sur le schéma
+      - PG_PASSWORD_FILE=/run/secrets/pg_api_password
+      - OPENSEARCH_URL=https://opensearch:9200
+      - OPENSEARCH_USER=siem-api             # lecture des alertes et événements, statut des alertes
+      - OPENSEARCH_PASSWORD_FILE=/run/secrets/opensearch_api_password
+      - OPENSEARCH_CA_FILE=/etc/siem/ca/ca.crt
+      - NATS_URL=tls://nats:4222
+      - NATS_USER=api
+      - NATS_PASSWORD_FILE=/run/secrets/nats_api_password
+      - NATS_CA_FILE=/etc/siem/tls/ca.crt
+      - NATS_CERT_FILE=/etc/siem/tls/client.crt
+      - NATS_KEY_FILE=/etc/siem/tls/client.key
+      - SIEM_USERS_FILE=/run/secrets/siem_users   # mêmes comptes que siem-soar
+      - API_ADDR=0.0.0.0:9104
+      - METRICS_ADDR=0.0.0.0:9105
+      - RUST_LOG=info
+    secrets:
+      - pg_api_password
+      - opensearch_api_password
+      - nats_api_password
+      - siem_users
+    volumes:
+      - *lab-ca
+      - type: volume                  # certificat client NATS (TLS mutuel)
+        source: certs
+        target: /etc/siem/tls
+        read_only: true
+        volume: { subpath: api }
+    mem_limit: 64m
+    ports:
+      - "127.0.0.1:9104:9104"   # API et interface de triage (authentifiées)
+    networks: [siem, siem-control]
+    depends_on:
+      siem-api-migrate:
+        condition: service_completed_successfully
+      siem-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/app", "healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    logging: *default-logging
+
   # Serveur SMTP du lab : reçoit les emails d'alerte, AUCUN n'est relayé vers
   # l'extérieur. Interface web : http://localhost:8025
   mailpit:
@@ -627,6 +735,9 @@ services:
 networks:
   siem:
     name: siem-backend
+  siem-control:
+    name: siem-control
+    internal: true            # plan de contrôle : aucune sortie, aucun accès depuis le lab
   lab:
     name: siem-lab
     internal: true            # pas de passerelle vers l'extérieur
@@ -640,6 +751,7 @@ volumes:
   suricata-logs:
   certs:                      # CA et certificats du lab (certs-init)
   snapshots:                  # sauvegardes OpenSearch (dépôt « siem-backups », lot 2)
+  pg-data:                    # PostgreSQL du plan de contrôle (lot 6)
 
 # Secrets Compose alimentés par les variables de .env, montés en fichiers
 # dans /run/secrets/ des seuls services qui les déclarent.
@@ -678,3 +790,14 @@ secrets:
   # créé vide par scripts/init_env.ps1. Relu par siem-soar quand il change.
   siem_users:
     file: ./secrets/siem-users.yml
+  # Plan de contrôle (lot 6)
+  pg_admin_password:
+    environment: POSTGRES_ADMIN_PASSWORD
+  pg_migrate_password:
+    environment: PG_MIGRATE_PASSWORD
+  pg_api_password:
+    environment: PG_API_PASSWORD
+  opensearch_api_password:
+    environment: OPENSEARCH_API_PASSWORD
+  nats_api_password:
+    environment: NATS_API_PASSWORD

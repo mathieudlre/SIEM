@@ -1,0 +1,37 @@
+[package]
+name = "siem-api"
+description = "Plan de contrôle : API et interface de triage des alertes, état dans PostgreSQL, journal d'audit chaîné en base"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+siem-core.workspace = true
+siem-audit.workspace = true
+siem-auth = { workspace = true, features = ["nats", "users"] }
+tokio.workspace = true
+futures.workspace = true
+async-nats.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+uuid = { workspace = true, features = ["v4"] }
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+metrics.workspace = true
+metrics-exporter-prometheus.workspace = true
+axum = "0.8.9"
+# Requêtes écrites à la main (pas de vérification à la compilation contre une
+# base) ; migrations embarquées dans le binaire (sqlx::migrate!).
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros", "uuid", "chrono", "json"] }
+
+[dev-dependencies]
+tower = { version = "0.5.3", features = ["util"] }
+http-body-util = "0.1.5"
+
+[lints]
+workspace = true

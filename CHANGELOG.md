@@ -5,6 +5,25 @@ Les phases 0 à 7 ont été reconstituées à partir de l'historique Git.
 
 ## [Non publié]
 
+### Lot 6a — Plan de contrôle (PostgreSQL, siem-api)
+#### Ajouté
+- **PostgreSQL** (service `postgres`, réseau interne `siem-control`, non exposé) : tables `alert_state` et `audit_log`, migrations versionnées appliquées par le conteneur one-shot `siem-api-migrate` (compte propriétaire) ; le service utilise un compte **sans droit DDL**.
+- **siem-api** (http://localhost:9104) : alertes reçues depuis NATS (consommateur durable, reprise des 7 derniers jours), cycle de vie `new` → `acknowledged` → `in_progress` → `closed` avec verdict obligatoire, réouverture, assignation ; contrôle de version (deux modifications simultanées : une seule réussit, l'autre reçoit 409) ; statut recopié dans `siem.workflow.*` des alertes OpenSearch ; recherche bornée (7 jours, 100 résultats, syntaxe restreinte, 5 s) ; contrat OpenAPI vérifié par un test.
+- **Journal d'audit en base** (ADR-0008, étape 2) : chaîné comme `siem-audit`, écrit dans la même transaction que le changement d'état, protégé par un déclencheur qui refuse `UPDATE`, `DELETE` et `TRUNCATE` ; `GET /api/audit/verify` (admin).
+- **Interface de triage** sans script en ligne : CSP `script-src 'self'`, données affichées par `textContent`.
+- Module `siem_auth::gate` (connexion, sessions, verrouillage, annuaire relu à chaud), désormais partagé par `siem-soar` et `siem-api`.
+- Alerte d'exploitation `SiemRecopieStatutEnEchec` ; job CI « api-db » (tests sur un PostgreSQL de service) ; image `siem-api` scannée par Trivy.
+- `docs/API.md`, `scripts/check_api.ps1`.
+
+#### Corrigé (trouvé pendant la vérification)
+- La recopie du statut dans OpenSearch exige les droits `indices:data/write/bulk` (niveau cluster) et `index` sur les alertes : accordés au seul compte `siem-api`, compromis documenté (DEBT-19).
+
+#### Mise à jour
+- `./scripts/init_env.ps1` (5 nouveaux secrets), `docker compose build`, `docker compose up -d`, puis `docker compose restart nats` (nouveau compte NATS `api`).
+
+#### Limites
+- Connexion à PostgreSQL sans TLS (DEBT-18) ; deux interfaces web jusqu'au lot 6b (DEBT-20) ; pas encore de `pg_dump` dans les sauvegardes (lot 6b).
+
 ### Lot 5 — Qualité d'ingestion
 #### Ajouté
 - **Brut conservé** : `event.original` sur toutes les sources (ligne reçue, lignes auditd jointes, JSON de rejeu sans les métadonnées de Vector), borné à 32 Kio (étiquette `original_truncated`), non indexé dans les nouveaux index.

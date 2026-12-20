@@ -1,6 +1,6 @@
 # Roadmap
 
-> **Statut :** validée le 2026-12-14 (décisions D1 à D6 acceptées). Lots 0 à 5 : réalisés (voir [CHANGELOG.md](../CHANGELOG.md)).
+> **Statut :** validée le 2026-12-14 (décisions D1 à D6 acceptées). Lots 0 à 5 et 6a : réalisés ; le lot 6 a été découpé en 6a (plan de contrôle, triage des alertes) et 6b (bascule des décisions SOAR, sauvegarde PostgreSQL) (voir [CHANGELOG.md](../CHANGELOG.md)).
 > Entrées : [AUDIT.md](AUDIT.md), [FEATURE_MATRIX.md](FEATURE_MATRIX.md), [ARCHITECTURE.md](ARCHITECTURE.md), [THREAT_MODEL.md](THREAT_MODEL.md), [ADR](adr/README.md).
 > Les durées sont des **estimations** pour une personne, pas des engagements.
 
@@ -104,6 +104,7 @@ Chaque lot se termine par : tests exécutés et verts, documentation à jour, en
 - **Risque :** taille des index (brut conservé) → borne de taille et mesure avant / après.
 
 ### Lot 6 ✱ — Plan de contrôle
+- **Découpage (2026-12-19) :** **6a** réalisé (PostgreSQL, `siem-api`, `alert_state` depuis `alerts.>`, transitions et verdicts, recopie du statut, interface de tri, contrat OpenAPI, journal d'audit en base, `docs/API.md`). **6b** : bascule des décisions SOAR vers `siem-api` (API de `siem-soar` réservée à `siem-api` en mTLS, page :9102 retirée), `pg_dump` dans les sauvegardes, resynchronisation du statut dans OpenSearch.
 - **Livrables :** service `postgres` (réseau `siem-control`), migrations `sqlx` ; binaire `siem-api` (OpenAPI, RBAC, recherche bornée) ; `alert_state` alimenté depuis `alerts.>` ; transitions et verdicts ; copie du statut dans OpenSearch ; interface de triage minimale (CSP stricte, `textContent`) ; bascule des décisions SOAR vers `siem-api` ; `pg_dump` dans les sauvegardes ; `docs/API.md`.
 - **Validation :** tests d'intégration sur base éphémère en CI ; test de concurrence ; contrat OpenAPI ; `check_phase6.ps1` via `siem-api`.
 

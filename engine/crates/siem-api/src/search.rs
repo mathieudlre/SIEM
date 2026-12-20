@@ -1,0 +1,224 @@
+//! Accès OpenSearch de siem-api : recherche BORNÉE, lecture d'une alerte,
+//! recopie du statut de travail dans le document d'alerte (pour les dashboards).
+//! PostgreSQL reste la source de vérité de l'état (ADR-0004).
+
+use anyhow::{Context, Result, bail};
+use chrono::{DateTime, Duration, Utc};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::db::AlertState;
+
+/// Taille maximale d'une page de résultats
+pub const MAX_SIZE: usize = 100;
+/// Fenêtre de temps maximale d'une recherche
+pub const MAX_RANGE_DAYS: i64 = 7;
+/// Longueur maximale d'une requête
+pub const MAX_QUERY_LEN: usize = 512;
+
+pub struct OpenSearch {
+    http: reqwest::Client,
+    url: String,
+    user: String,
+    password: String,
+}
+
+/// Paramètres d'une recherche, tels que reçus
+#[derive(Debug, Deserialize)]
+pub struct SearchParams {
+    pub q: String,
+    /// `events` (défaut) ou `alerts`
+    #[serde(default)]
+    pub target: Option<String>,
+    pub from: Option<DateTime<Utc>>,
+    pub to: Option<DateTime<Utc>>,
+    pub size: Option<usize>,
+}
+
+/// Recherche validée, prête à envoyer
+#[derive(Debug, PartialEq)]
+pub struct BoundedSearch {
+    pub index: &'static str,
+    pub body: Value,
+}
+
+/// Borne une recherche : taille, fenêtre de temps, syntaxe de requête restreinte
+/// (pas de joker en tête, pas d'expression régulière, pas de recherche floue),
+/// délai et nombre de documents examinés limités côté OpenSearch.
+pub fn bound(p: &SearchParams, now: DateTime<Utc>) -> Result<BoundedSearch, String> {
+    let q = p.q.trim();
+    if q.is_empty() || q.chars().count() > MAX_QUERY_LEN {
+        return Err(format!(
+            "requête vide ou trop longue ({MAX_QUERY_LEN} caractères au plus)"
+        ));
+    }
+    let index = match p.target.as_deref().unwrap_or("events") {
+        "events" => "siem-events-*",
+        "alerts" => "siem-alerts-*",
+        other => return Err(format!("cible inconnue : {other} (events ou alerts)")),
+    };
+    let to = p.to.unwrap_or(now);
+    let from = p.from.unwrap_or(to - Duration::hours(24));
+    if from >= to {
+        return Err("intervalle de temps vide".into());
+    }
+    if to - from > Duration::days(MAX_RANGE_DAYS) {
+        return Err(format!("intervalle limité à {MAX_RANGE_DAYS} jours"));
+    }
+    let size = p.size.unwrap_or(50).clamp(1, MAX_SIZE);
+    Ok(BoundedSearch {
+        index,
+        body: json!({
+            "size": size,
+            "timeout": "5s",
+            "terminate_after": 100_000,
+            "track_total_hits": 10_000,
+            "sort": [{"@timestamp": "desc"}],
+            "query": {"bool": {"filter": [
+                {"range": {"@timestamp": {"gte": from.to_rfc3339(), "lte": to.to_rfc3339()}}},
+                {"simple_query_string": {
+                    "query": q,
+                    "default_operator": "and",
+                    "analyze_wildcard": false,
+                    // opérateurs autorisés : ET, OU, NON, phrases, parenthèses
+                    "flags": "AND|OR|NOT|PHRASE|PRECEDENCE|ESCAPE|WHITESPACE"
+                }}
+            ]}}
+        }),
+    })
+}
+
+impl OpenSearch {
+    pub fn new(url: &str, user: &str, password: &str, ca_pem: Option<&[u8]>) -> Result<Self> {
+        let mut b = reqwest::Client::builder().timeout(std::time::Duration::from_secs(15));
+        if let Some(pem) = ca_pem {
+            b = b.tls_certs_only([reqwest::Certificate::from_pem(pem)?]);
+        }
+        Ok(OpenSearch {
+            http: b.build()?,
+            url: url.trim_end_matches('/').into(),
+            user: user.into(),
+            password: password.into(),
+        })
+    }
+
+    async fn post(&self, path: &str, body: &Value) -> Result<Value> {
+        let resp = self
+            .http
+            .post(format!("{}{path}", self.url))
+            .basic_auth(&self.user, Some(&self.password))
+            .json(body)
+            .send()
+            .await
+            .context("OpenSearch injoignable")?;
+        let status = resp.status();
+        let v: Value = resp.json().await.unwrap_or_default();
+        if !status.is_success() {
+            bail!(
+                "OpenSearch : HTTP {status} {}",
+                v["error"]["reason"].as_str().unwrap_or_default()
+            );
+        }
+        Ok(v)
+    }
+
+    /// Résultats (`_source` et total) d'une recherche bornée
+    pub async fn search(&self, s: &BoundedSearch) -> Result<Value> {
+        let v = self
+            .post(
+                &format!(
+                    "/{}/_search?ignore_unavailable=true&allow_no_indices=true",
+                    s.index
+                ),
+                &s.body,
+            )
+            .await?;
+        Ok(json!({
+            "total": v["hits"]["total"]["value"],
+            "timed_out": v["timed_out"],
+            "hits": v["hits"]["hits"].as_array().map(|h| h.iter().map(|x| x["_source"].clone()).collect::<Vec<_>>()).unwrap_or_default(),
+        }))
+    }
+
+    /// Document complet d'une alerte
+    pub async fn alert(&self, st: &AlertState) -> Result<Option<Value>> {
+        let v = self
+            .post(
+                &format!("/{}/_search", st.os_index),
+                &json!({"size": 1, "query": {"ids": {"values": [st.alert_id.to_string()]}}}),
+            )
+            .await?;
+        Ok(v["hits"]["hits"].get(0).map(|h| h["_source"].clone()))
+    }
+
+    /// Recopie le statut de travail dans le document d'alerte (au mieux)
+    pub async fn copy_workflow(&self, st: &AlertState) -> Result<()> {
+        self.post(
+            &format!("/{}/_update/{}", st.os_index, st.alert_id),
+            &json!({"doc": {"siem": {"workflow": {
+                "status": st.status, "verdict": st.verdict, "assignee": st.assignee,
+                "version": st.version, "updated_at": st.updated_at
+            }}}}),
+        )
+        .await
+        .map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn params(q: &str) -> SearchParams {
+        SearchParams {
+            q: q.into(),
+            target: None,
+            from: None,
+            to: None,
+            size: None,
+        }
+    }
+
+    fn now() -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339("2026-12-19T12:00:00Z")
+            .unwrap()
+            .into()
+    }
+
+    #[test]
+    fn defaults_are_bounded() {
+        let b = bound(&params("source.ip:203.0.113.77"), now()).unwrap();
+        assert_eq!(b.index, "siem-events-*");
+        assert_eq!(b.body["size"], 50);
+        assert_eq!(b.body["timeout"], "5s");
+        let range = &b.body["query"]["bool"]["filter"][0]["range"]["@timestamp"];
+        assert_eq!(range["gte"], "2026-12-18T12:00:00+00:00");
+        let sqs = &b.body["query"]["bool"]["filter"][1]["simple_query_string"];
+        assert_eq!(sqs["analyze_wildcard"], false);
+        // pas de PREFIX, FUZZY, REGEXP...
+        let flags = sqs["flags"].as_str().unwrap();
+        assert!(!flags.contains("PREFIX") && !flags.contains("FUZZY") && !flags.contains("ALL"));
+    }
+
+    #[test]
+    fn limits_are_enforced() {
+        let mut p = params("x");
+        p.size = Some(10_000);
+        assert_eq!(bound(&p, now()).unwrap().body["size"], MAX_SIZE);
+        let mut p = params("x");
+        p.from = Some(now() - Duration::days(30));
+        assert!(bound(&p, now()).unwrap_err().contains("7 jours"));
+        let mut p = params("x");
+        p.from = Some(now());
+        p.to = Some(now() - Duration::hours(1));
+        assert!(bound(&p, now()).is_err());
+        assert!(bound(&params(""), now()).is_err());
+        assert!(bound(&params(&"a".repeat(MAX_QUERY_LEN + 1)), now()).is_err());
+        let mut p = params("x");
+        p.target = Some("siem-audit".into());
+        assert!(bound(&p, now()).unwrap_err().contains("cible inconnue"));
+        let mut p = params("x");
+        p.target = Some("alerts".into());
+        assert_eq!(bound(&p, now()).unwrap().index, "siem-alerts-*");
+    }
+}

@@ -180,3 +180,19 @@ tests:
             exp_annotations:
               summary: "Événements invalides envoyés dans la DLQ (raison : timestamp)"
               description: "Le moteur a rejeté des événements sans les analyser (stream NATS DLQ, gardés 7 jours) : normalisation Vector cassée, ou injection d'événements malformés."
+
+  - interval: 1m
+    input_series:
+      - series: 'siem_api_workflow_copy_errors_total{job="siem-api", instance="siem-api:9105"}'
+        values: '0x5 2x5'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: SiemRecopieStatutEnEchec
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: SiemRecopieStatutEnEchec
+        exp_alerts:
+          - exp_labels: {severity: warning, job: siem-api, instance: "siem-api:9105"}
+            exp_annotations:
+              summary: "Statut des alertes non recopié dans OpenSearch"
+              description: "Le triage fonctionne (PostgreSQL fait foi), mais les dashboards ne montrent plus le statut à jour : droits du compte siem-api ou OpenSearch indisponible."

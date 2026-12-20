@@ -22,13 +22,13 @@ function Remove-CheckUsers {
 }
 
 # Attend que siem-soar ait relu le fichier d'utilisateurs (toutes les 10 s)
-function Wait-SoarUser([string]$Token) {
+function Wait-SoarUser([string]$Token, [string]$BaseUrl = 'http://localhost:9102') {
     $deadline = (Get-Date).AddSeconds(30)
     do {
         try {
-            $r = Invoke-WebRequest -UseBasicParsing http://localhost:9102/api/whoami -Headers @{ Authorization = "Bearer $Token" } -TimeoutSec 3
+            $r = Invoke-WebRequest -UseBasicParsing "$BaseUrl/api/whoami" -Headers @{ Authorization = "Bearer $Token" } -TimeoutSec 3
             if ($r.StatusCode -eq 200) { return }
         } catch { Start-Sleep -Seconds 2 }
     } while ((Get-Date) -lt $deadline)
-    throw 'siem-soar ne reconnaît pas le compte de vérification (fichier d''utilisateurs non relu ?)'
+    throw "$BaseUrl ne reconnaît pas le compte de vérification (fichier d'utilisateurs non relu ?)"
 }
