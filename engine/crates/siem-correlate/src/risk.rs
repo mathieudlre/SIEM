@@ -122,7 +122,11 @@ impl RiskAccumulator {
             return vec![];
         }
         // temps de l'ÉVÉNEMENT déclencheur (event.created), à défaut celui de la détection
-        let ts = alert.event.created.unwrap_or(alert.timestamp).timestamp_millis();
+        let ts = alert
+            .event
+            .created
+            .unwrap_or(alert.timestamp)
+            .timestamp_millis();
         let half_life = self.half_life_ms();
         let mut out = vec![];
         for field in self.cfg.entities.clone() {
