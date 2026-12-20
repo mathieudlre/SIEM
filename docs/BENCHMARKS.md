@@ -1,6 +1,6 @@
 # Protocole de mesure des performances et de la qualité de détection
 
-> **Statut :** protocole de phase 2. **Aucun résultat n'a encore été mesuré.**
+> **Statut :** protocole de phase 2, outillé au lot 9 ; **premiers résultats mesurés le 2026-12-20** (§7).
 > Règle absolue : un chiffre n'entre dans ce document que s'il sort d'une exécution réelle du protocole, avec la date, le commit et l'environnement. Une estimation est toujours marquée « estimation ».
 
 ## 1. Objectifs
@@ -39,7 +39,7 @@ Conditions : stack démarrée depuis **plus de 5 min**, état « healthy », auc
 
 ## 3. Générateur de charge
 
-À construire au lot 9 : sous-commande `siemctl bench` (Rust), qui :
+Réalisé au lot 9 : `siemctl bench load` (Rust), orchestré par `scripts/run_bench.ps1`, qui :
 
 1. lit des **gabarits d'événements synthétiques** versionnés dans `benchmarks/templates/` (un par source : SSH, auditd, Sysmon, CloudTrail, nginx, nftables, Suricata) ;
 2. remplit les champs variables (IP de documentation RFC 5737, utilisateurs fictifs, horodatage courant) avec une **graine fixe** (reproductible) ;
@@ -57,6 +57,8 @@ Données : **uniquement synthétiques** ou publiques autorisées (OTRF Security-
 - les scénarios de `tests/correlation/` ;
 - un **bruit de fond bénin** généré (connexions réussies normales, navigation web, commandes courantes) ;
 - les scénarios d'attaque rejoués avec leur étiquette de vérité.
+
+Réalisé au lot 9 (`siemctl bench evaluate --seed 42 --benign 5000`). Écart : le MTTD par scénario n'a pas de sens hors ligne (détection instantanée) ; il est remplacé par la **latence de détection** mesurée en charge réelle. Le MTTR et le MTTA viennent des incidents (`/api/incidents/metrics`, lot 7).
 
 **Script d'évaluation** (`siemctl bench evaluate`) : apparie chaque alerte à l'étiquette de l'événement source, puis calcule par règle : VP, FP, FN, précision `VP/(VP+FP)`, rappel `VP/(VP+FN)`, et le MTTD par scénario.
 
@@ -91,4 +93,12 @@ benchmarks/results/<AAAA-MM-JJ>-<commit>/
 
 | Date | Commit | EPS soutenu | Latence détection p95 | Perte | Précision | Rappel | Notes |
 |---|---|---|---|---|---|---|---|
-| — | — | *non mesuré* | *non mesuré* | *non mesuré* | *non mesuré* | *non mesuré* | Protocole défini en phase 2 ; outillage au lot 9 |
+| 2026-12-20 | f1f3e8f | non cherché ; 400 év./s tenus sans perte ni retard (débit moteur 324 év./s, préchauffage et vidage compris) | 0,086 s (50 év./s) ; 0,096 s (200) ; 0,173 s (400) | 0 % (3 018 ; 12 018 ; 24 018 événements) | 39,6 % (55 faux positifs de « Échec d'authentification SSH » sur 5 000 événements bénins) ; 100 % pour 19 règles sur 20 | 100 % (65 cas, 7 scénarios ; 9 rafales sur 9 en charge réelle) | Un passage par palier (60 s). Ryzen 9 7940HS, VM Docker 16 processeurs / 15 Go, SSD. Détecteur seul : 121 568 év./s sur un cœur. Rapport : [benchmarks/results/2026-12-20-f1f3e8f/REPORT.md](../benchmarks/results/2026-12-20-f1f3e8f/REPORT.md) |# Protocole de mesure des performances et de la qualité de détection
+
+### Lecture des premiers résultats (2026-12-20)
+
+- **Débit et perte** : aucun événement perdu entre l'envoi et OpenSearch jusqu'à 400 événements/s, et le consommateur du moteur ne prend pas de retard (2 messages en attente au plus). Le palier maximal soutenable n'a pas été cherché ; sur cette machine, il est au-delà de 400 événements/s.
+- **Latence** : de la réception par Vector à l'alerte, 86 ms (p95) à 50 événements/s et 173 ms à 400 : elle croît avec la charge mais reste très inférieure à la seconde.
+- **Ressources** : le moteur reste sous 10 Mio de mémoire et 11 % d'un cœur à 400 événements/s ; OpenSearch occupe l'essentiel de la mémoire (2,8 Gio, tas fixé).
+- **Qualité** : toutes les attaques étiquetées sont retrouvées (rappel 100 %). Les faux positifs viennent d'**une seule règle**, « Échec d'authentification SSH », qui alerte à chaque échec : sur le bruit de fond, chaque faute de frappe produit une alerte `low` (55 pour 5 000 événements). Les 19 autres règles n'ont produit aucune alerte sur ce bruit (DEBT-23).
+- Jeu synthétique, un seul passage par palier : chiffres de régression, pas une promesse de performance en production.

@@ -132,3 +132,112 @@ Le compte `admin` reste réservé à l'administration.
 - Tests Rust : rôles par route, CSRF, cookie de session, verrouillage, révocation d'une session, quatre yeux, chaînage (modification, suppression, insertion, réécriture d'empreinte).
 - `check_phase6.ps1` : parcours complet avec des comptes nominatifs temporaires (deux `responder`, un `viewer`), quatre yeux sur l'isolement, journal vérifié.
 - `check_phase7.ps1` : droits du journal, détection d'une falsification sur une **copie** du journal, rôles `soc_analyst` et `soc_engineer`.
+
+## Annexe — Prise en main (déplacée du README au lot 9)
+
+### Réponse automatisée (SOAR)
+
+Le service `siem-soar` lit les alertes sur NATS, avec son propre compte en lecture seule. Pour chaque alerte, il cherche les playbooks qui la concernent et **propose** leurs actions. Une action n'est exécutée que par un **agent** installé sur la machine visée : `lab-agent`, sur `victim-linux`.
+
+#### Les trois modes
+
+| Mode | Ce qui se passe |
+|---|---|
+| `dry-run` | Rien n'est exécuté. L'action est journalisée avec le statut `simulated` (« aurait pu bloquer… ») |
+| `approval` | L'action attend la décision d'un analyste (`pending_approval`). Sans décision dans le délai `SOAR_APPROVAL_TTL_SECS` (1 h), elle expire |
+| `auto` | L'action est exécutée immédiatement, sauf une action **sensible** (isolement), qui exige toujours deux approbations |
+
+Le **mode effectif** d'une action est le **plus prudent** des deux réglages : celui du playbook et le plafond global `SOAR_MAX_MODE` de `.env`. Ce plafond vaut `dry-run` par défaut : **tant qu'on n'y touche pas, rien n'est jamais exécuté**, quel que soit le mode écrit dans les playbooks. Le plafond s'applique aussi au moment de l'approbation : une action proposée en `approval` ne peut plus être exécutée si le plafond est redescendu à `dry-run`.
+
+Pour essayer le mode `approval` sans modifier `.env`, le temps d'une session PowerShell :
+
+```powershell
+$env:SOAR_MAX_MODE = 'approval'; docker compose up -d siem-soar
+```
+
+Et pour revenir au réglage de `.env` :
+
+```powershell
+Remove-Item env:SOAR_MAX_MODE; docker compose up -d siem-soar
+```
+
+#### Les actions du lab
+
+| Action (`type`) | Effet sur `victim-linux` | Retour arrière |
+|---|---|---|
+| `block_ip` | L'IP est ajoutée au set `blocklist4` du firewall, **avec une expiration** (`duration`, 1 h par défaut, entre 1 min et 7 jours) | L'IP est retirée du set |
+| `disable_account` | Compte local : verrouillé (`usermod -L`), et ses sessions sont fermées. Compte de l'**annuaire simulé** (`administrator`, `bob`, `svc-backup2`, `dev-alice`) : marqué désactivé, comme dans un AD | Compte réactivé |
+| `isolate_host` | **Quarantaine nftables** : tout le trafic est coupé, sessions établies comprises, **sauf** le canal de gestion (le SOAR, pour lever l'isolement) et l'envoi des logs vers Vector | Table de quarantaine supprimée |
+
+**Ce que l'agent refuse, même avec le bon jeton** : bloquer l'IP de Vector, du SOAR ou de `127.0.0.1` ; désactiver `root` ; recevoir un ordre d'une autre adresse que celle de `siem-soar`. Les cibles (IP, nom de compte) sont validées par le SOAR, puis une seconde fois par l'agent, et les commandes sont lancées **sans shell** : une alerte forgée ne peut pas injecter de commande. Chaque action est inscrite dans le syslog de la victime, donc dans le SIEM.
+
+#### Valider une action
+
+Chaque personne a **son compte** (lot 4) : la décision est signée par l'identité authentifiée et inscrite dans un **journal d'audit chaîné**. Détails : [docs/SOAR.md](SOAR.md).
+
+Créer un compte, depuis le dossier `engine` (mot de passe demandé sans écho, jeton d'API affiché une seule fois) :
+
+```powershell
+cargo run -q -p siemctl -- user add alice --role responder
+```
+
+- **Dans le navigateur** : http://localhost:9104 (siem-api, section « Actions de réponse »), page de connexion, puis boutons *Approuver*, *Refuser* ou *Retour arrière* selon le statut et le rôle. Un `viewer` voit les actions sans pouvoir décider.
+- **En ligne de commande**, avec le jeton personnel :
+
+```powershell
+$env:SIEM_API_TOKEN = '<jeton>'; cargo run -q -p siemctl -- soar list --status pending_approval
+```
+
+```powershell
+cargo run -q -p siemctl -- soar approve <id>
+```
+
+Les autres sous-commandes sont `show <id>` (l'action et son historique), `reject <id>` et `rollback <id>`.
+
+**Isolement d'un hôte (quatre yeux)** : `isolate_host` exige les approbations de **deux personnes distinctes** ; la première laisse l'action en attente (« 1/2 »), et la même personne ne peut pas approuver deux fois.
+
+**Journal d'audit** : connexions, refus et décisions, dans l'index `siem-audit`, chaînés par SHA-256. Vérification :
+
+```powershell
+cargo run -q -p siemctl -- audit verify
+```
+
+**Le journal** est l'index OpenSearch `siem-soar-actions` : un document par action, avec son historique complet (proposée, approuvée par…, exécutée, défaite). C'est la source de vérité : une action en attente survit au redémarrage du service. L'identifiant d'une action dérive du playbook et de l'alerte : une alerte livrée deux fois par NATS ne propose pas deux fois la même action.
+
+**Vérification de bout en bout** : `./scripts/check_phase6.ps1`. Le script vérifie d'abord le `dry-run`, puis passe **temporairement** en `approval`. Il lance un vrai bruteforce avec hydra et approuve le blocage et la désactivation proposés. Il constate leurs effets (port SSH filtré, compte verrouillé), puis les défait. Il fait ensuite de même avec l'isolement d'hôte, en vérifiant que les logs arrivent toujours pendant la quarantaine. Il revient enfin en `dry-run` et contrôle que **rien ne reste appliqué**. Il faut **15 minutes entre deux exécutions**, le délai de silence des corrélations de bruteforce.
+
+### Ajouter un playbook
+
+1. **Écrire le playbook** dans `playbooks/<id>.yml` :
+
+```yaml
+id: block-bruteforce-source            # unique ; sert à calculer l'identifiant des actions
+name: Bloquer l'IP source d'un bruteforce
+description: ...
+enabled: true
+mode: approval                         # dry-run | approval | auto (plafonné par SOAR_MAX_MODE)
+trigger:
+  rules:                               # name: ou id: de règles Sigma ou de corrélations
+    - bruteforce_auth
+    - bruteforce_then_success
+  min_level: medium                    # facultatif
+  conditions:                          # facultatif : champ de l'alerte -> valeurs acceptées
+    host.name: [victim-linux]
+actions:
+  - type: block_ip                     # block_ip | disable_account | isolate_host
+    agent: victim-linux                # un agent déclaré dans SOAR_AGENTS
+    target_field: source.ip            # champ de l'alerte qui donne la cible
+    duration: 1h                       # block_ip seulement : s, m, h ou d
+```
+
+   Un champ inconnu (une faute de frappe comme `targetfield`) est **refusé**, ainsi qu'une règle ou un agent qui n'existe pas. `isolate_host` vise toujours l'hôte de l'alerte (`host.name`), qui doit être celui de l'agent.
+2. **Recharger le SOAR** : `docker compose restart siem-soar`. Les logs listent chaque playbook avec son mode effectif :
+
+```powershell
+docker compose logs siem-soar | Select-String 'playbook chargé'
+```
+
+3. **Le tester en `dry-run`** : déclencher l'alerte, puis lire `cargo run -q -p siemctl -- soar list`. L'action apparaît avec le statut `simulated`. Si la cible est invalide (champ absent de l'alerte), l'action apparaît en `failed` avec la raison.
+
+Une **nouvelle sorte d'action** demande deux modifications : l'agent (`engine/crates/lab-agent`, une route et sa commande inverse) et `ActionKind` dans `siem-soar`.
+

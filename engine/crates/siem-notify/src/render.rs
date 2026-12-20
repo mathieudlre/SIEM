@@ -401,4 +401,33 @@ mod tests {
         assert!(body.contains("Risque : 95/100"));
         assert!(body.contains("  - niveau high : +75"));
     }
+
+    /// Lot 9 : masquage des champs sensibles avant envoi
+    #[test]
+    fn masked_notifications_hide_people_addresses_and_commands() {
+        let m = crate::mask::Masker::parse("user.name,source.ip,process.command_line", "clé")
+            .unwrap()
+            .unwrap();
+        let mut n = notif("alice.martin", "net user administrator S3cret!");
+        m.apply(&mut n);
+        let text = discord_payload(&n, "http://localhost:5601").to_string()
+            + &email(&n, "http://localhost:5601").1;
+        for secret in ["alice.martin", "203.0.113.77", "S3cret!"] {
+            assert!(!text.contains(secret), "{secret} visible");
+        }
+        assert!(text.contains("user-") && text.contains("ip-") && text.contains("[masquée]"));
+        // pseudonyme stable pour une même clé, différent pour une autre clé
+        let mut again = notif("alice.martin", "x");
+        m.apply(&mut again);
+        assert_eq!(again.sample.user, n.sample.user);
+        let other = crate::mask::Masker::parse("user.name", "autre")
+            .unwrap()
+            .unwrap();
+        let mut o = notif("alice.martin", "x");
+        other.apply(&mut o);
+        assert_ne!(o.sample.user, n.sample.user);
+        // aucun champ : pas de masquage ; champ inconnu : refusé
+        assert!(crate::mask::Masker::parse("", "k").unwrap().is_none());
+        assert!(crate::mask::Masker::parse("user.email", "k").is_err());
+    }
 }

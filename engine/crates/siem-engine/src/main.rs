@@ -230,7 +230,7 @@ async fn process_batch(
         .await
         .context("demande d'un lot")?;
 
-    let now = Utc::now();
+    // (event.created des alertes : heure de détection de CHAQUE événement, plus loin)
     // point de reprise : si les alertes du lot ne peuvent pas être livrées
     let checkpoint = pipeline.checkpoint();
     let mut processed = Vec::new();
@@ -281,7 +281,8 @@ async fn process_batch(
         }
 
         // Threat intel, détection, corrélation (voir pipeline.rs)
-        alerts.extend(pipeline.analyze(&mut raw, seq, now));
+        // heure de détection réelle : sert à mesurer la latence (event.created - @timestamp)
+        alerts.extend(pipeline.analyze(&mut raw, seq, Utc::now()));
         processed.push(message);
     }
     pipeline.housekeeping();

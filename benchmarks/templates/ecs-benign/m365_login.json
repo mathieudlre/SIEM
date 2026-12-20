@@ -1,0 +1,1 @@
+{"@timestamp":"{{ts}}","user":{"name":"{{user}}@lab.example"},"source":{"ip":"{{ip}}"},"event":{"action":"UserLoggedIn","outcome":"success","type":["start"],"module":"o365","dataset":"o365.audit","category":["authentication"]}}

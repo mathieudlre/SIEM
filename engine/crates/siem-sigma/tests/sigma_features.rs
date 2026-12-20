@@ -256,3 +256,46 @@ fn every_sigma_feature_matches_and_only_matches_what_it_should() {
     );
     eprintln!("{} fonctionnalités Sigma vérifiées", cases.len());
 }
+
+/// Lot 9 : une règle « deprecated » ou « unsupported » n'est pas chargée ; une
+/// règle « experimental », « test » ou « stable » l'est.
+#[test]
+fn retired_rules_are_not_loaded() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .canonicalize()
+        .unwrap();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("sigma_status");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("rules")).unwrap();
+    std::fs::write(
+        dir.join("logsources.yml"),
+        "logsources:\n  - when: { event.module: matrix }\n    set: { product: lab_matrix }\n",
+    )
+    .unwrap();
+    for (i, status) in [
+        "stable",
+        "test",
+        "experimental",
+        "deprecated",
+        "unsupported",
+    ]
+    .iter()
+    .enumerate()
+    {
+        std::fs::write(
+            dir.join("rules").join(format!("r{i}.yml")),
+            format!("title: r{i}\nid: 00000000-0000-4000-9000-{i:012}\nstatus: {status}\nlevel: low\nlogsource:\n  product: lab_matrix\ndetection:\n  sel:\n    user.name: x\n  condition: sel\n"),
+        )
+        .unwrap();
+    }
+    let det = Detector::load(&DetectorConfig {
+        rules_dir: dir.join("rules"),
+        pipeline_file: root.join("rules/mappings/ecs.yml"),
+        logsources_file: dir.join("logsources.yml"),
+    })
+    .unwrap();
+    assert_eq!(det.rule_count(), 3);
+    let fired = det.detect(&ev(json!({"user": {"name": "x"}})));
+    assert_eq!(fired.len(), 3);
+}

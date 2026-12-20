@@ -3294,6 +3294,7 @@ dependencies = [
  "metrics-exporter-prometheus",
  "reqwest",
  "serde_json",
+ "sha2 0.10.9",
  "siem-auth",
  "siem-core",
  "tokio",
@@ -3352,9 +3353,14 @@ dependencies = [
  "clap",
  "reqwest",
  "rpassword",
+ "serde",
+ "serde-saphyr",
  "serde_json",
+ "siem-attack",
  "siem-audit",
  "siem-auth",
+ "siem-correlate",
+ "siem-sigma",
  "tokio",
 ]
 

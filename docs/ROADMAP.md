@@ -1,6 +1,6 @@
 # Roadmap
 
-> **Statut :** validée le 2026-12-14 (décisions D1 à D6 acceptées). Lots 0 à 8 : réalisés (le lot 6 a été livré en deux parties : 6a, plan de contrôle et triage des alertes ; 6b, bascule des décisions SOAR et sauvegarde PostgreSQL) (voir [CHANGELOG.md](../CHANGELOG.md)).
+> **Statut :** validée le 2026-12-14 (décisions D1 à D6 acceptées). Lots 0 à 9 : réalisés (le lot 6 a été livré en deux parties : 6a, plan de contrôle et triage des alertes ; 6b, bascule des décisions SOAR et sauvegarde PostgreSQL) (voir [CHANGELOG.md](../CHANGELOG.md)).
 > Entrées : [AUDIT.md](AUDIT.md), [FEATURE_MATRIX.md](FEATURE_MATRIX.md), [ARCHITECTURE.md](ARCHITECTURE.md), [THREAT_MODEL.md](THREAT_MODEL.md), [ADR](adr/README.md).
 > Les durées sont des **estimations** pour une personne, pas des engagements.
 
@@ -120,6 +120,7 @@ Chaque lot se termine par : tests exécutés et verts, documentation à jour, en
 - **Risque :** élevé (cœur de détection) → tous les scénarios existants doivent rester verts, nouveaux scénarios ajoutés avant le code.
 
 ### Lot 9 — Couverture, mesures, documentation
+- **Réalisé (2026-12-20)** : voir [COVERAGE.md](COVERAGE.md), [BENCHMARKS.md](BENCHMARKS.md), [DETECTION_ENGINE.md](DETECTION_ENGINE.md). Écart : la couverture est publiée sous forme de fichier généré et de couche ATT&CK Navigator plutôt que d'un dashboard OpenSearch (donnée statique, versionnée avec les règles).
 - **Livrables :** `siemctl coverage` + dashboard ; exploitation du `status` Sigma ; `siemctl bench` et `bench evaluate` ([BENCHMARKS.md](BENCHMARKS.md)) ; **premiers résultats mesurés** ; masquage optionnel de champs dans les notifications ; README allégé (renvois vers `docs/`) ; `docs/DETECTION_ENGINE.md`.
 - **Validation :** rapports reproductibles (même graine → mêmes chiffres de qualité).
 

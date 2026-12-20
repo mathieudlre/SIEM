@@ -1,0 +1,1 @@
+{"@timestamp":"{{ts}}","host":{"os":{"type":"linux"},"name":"victim-linux"},"destination":{"port":443},"source":{"ip":"{{ip}}","port":{{port}}},"event":{"action":"accept","outcome":"success","type":["connection","allowed"],"module":"firewall","dataset":"firewall.nftables","category":["network"]}}

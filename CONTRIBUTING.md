@@ -52,9 +52,9 @@ Si la modification touche la stack, lancer aussi le `scripts/check_phase*.ps1` c
 | Quoi | Guide |
 |---|---|
 | Une source de logs | [README — Ajouter une source de logs](README.md#ajouter-une-source-de-logs) |
-| Une règle de détection | [README — Ajouter une règle de détection](README.md#ajouter-une-règle-de-détection) |
-| Une corrélation | [README — Ajouter une corrélation](README.md#ajouter-une-corrélation) |
-| Un playbook | [README — Ajouter un playbook](README.md#ajouter-un-playbook) |
+| Une règle de détection | [Moteur de détection — Ajouter une règle de détection](docs/DETECTION_ENGINE.md#ajouter-une-règle-de-détection) |
+| Une corrélation | [Moteur de détection — Ajouter une corrélation](docs/DETECTION_ENGINE.md#ajouter-une-corrélation) |
+| Un playbook | [SOAR — Ajouter un playbook](docs/SOAR.md#ajouter-un-playbook) |
 
 ## Messages de commit
 

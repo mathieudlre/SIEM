@@ -121,7 +121,12 @@ impl RiskAccumulator {
         if !self.cfg.enabled || alert.rule.id == RBA_RULE_ID || alert.event.risk_score <= 0.0 {
             return vec![];
         }
-        let ts = alert.timestamp.timestamp_millis();
+        // temps de l'ÉVÉNEMENT déclencheur (event.created), à défaut celui de la détection
+        let ts = alert
+            .event
+            .created
+            .unwrap_or(alert.timestamp)
+            .timestamp_millis();
         let half_life = self.half_life_ms();
         let mut out = vec![];
         for field in self.cfg.entities.clone() {

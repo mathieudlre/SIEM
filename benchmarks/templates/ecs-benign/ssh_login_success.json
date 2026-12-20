@@ -1,0 +1,1 @@
+{"@timestamp":"{{ts}}","host":{"os":{"type":"linux"},"name":"victim-linux"},"user":{"name":"{{user}}"},"source":{"ip":"{{ip}}","port":{{port}}},"event":{"action":"ssh_login","outcome":"success","type":["start"],"kind":"event","dataset":"system.auth","category":["authentication"],"module":"system"},"process":{"name":"sshd-session","pid":{{n}}}}

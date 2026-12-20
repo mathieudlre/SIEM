@@ -9,7 +9,7 @@
 mod catalog;
 mod risk;
 
-pub use catalog::AttackCatalog;
+pub use catalog::{AttackCatalog, Resolution};
 pub use risk::RiskModel;
 
 #[derive(Debug, thiserror::Error)]

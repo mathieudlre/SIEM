@@ -3,7 +3,7 @@
 use crate::{LogsourceMapper, SigmaError};
 use rsigma_eval::event::JsonEvent;
 use rsigma_eval::{Engine, parse_pipeline};
-use rsigma_parser::{DiagnosticSeverity, parse_sigma_yaml};
+use rsigma_parser::{DiagnosticSeverity, Status, parse_sigma_yaml};
 use serde_json::Value;
 use siem_core::{Level, RuleMatch};
 use std::collections::HashMap;
@@ -54,10 +54,19 @@ impl Detector {
         files.sort();
         for path in files {
             let text = read(&path)?;
-            let collection = parse_sigma_yaml(&text).map_err(|e| SigmaError::Rule {
+            let mut collection = parse_sigma_yaml(&text).map_err(|e| SigmaError::Rule {
                 path: path.clone(),
                 message: e.to_string(),
             })?;
+            // Cycle de vie Sigma (lot 9) : une règle « deprecated » ou « unsupported »
+            // n'est pas chargée (journalisé) ; experimental, test et stable le sont.
+            collection.rules.retain(|r| {
+                let retired = matches!(r.status, Some(Status::Deprecated | Status::Unsupported));
+                if retired {
+                    info!(path = %path.display(), title = %r.title, "règle retirée (status deprecated ou unsupported) : non chargée");
+                }
+                !retired
+            });
             // Une erreur de diagnostic = document ignoré par le parseur : on refuse
             // de démarrer plutôt que de perdre une règle sans le savoir.
             for d in &collection.diagnostics {
@@ -121,6 +130,13 @@ impl Detector {
         self.rules
             .iter()
             .map(|(id, m)| (id.as_str(), m.title.as_str()))
+    }
+
+    /// Fichier de chaque règle chargée (identifiant, chemin)
+    pub fn rule_paths(&self) -> impl Iterator<Item = (&str, &Path)> {
+        self.rules
+            .iter()
+            .map(|(id, m)| (id.as_str(), m.path.as_path()))
     }
 
     /// Évalue un événement ECS ; renvoie les règles déclenchées.

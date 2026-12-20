@@ -1,0 +1,133 @@
+{
+  "description": "Généré par siemctl coverage : score = nombre de règles actives portant la technique.",
+  "domain": "enterprise-attack",
+  "gradient": {
+    "colors": [
+      "#c6dbef",
+      "#08519c"
+    ],
+    "maxValue": 3,
+    "minValue": 0
+  },
+  "hideDisabled": false,
+  "legendItems": [],
+  "name": "SIEM lab — couverture des règles",
+  "selectSubtechniquesWithParent": false,
+  "showTacticRowBackground": true,
+  "sorting": 3,
+  "techniques": [
+    {
+      "comment": "Vidage de la mémoire de LSASS via comsvcs.dll MiniDump",
+      "enabled": true,
+      "score": 1,
+      "techniqueID": "T1003.001"
+    },
+    {
+      "comment": "Lecture du fichier des empreintes de mots de passe",
+      "enabled": true,
+      "score": 1,
+      "techniqueID": "T1003.008"
+    },
+    {
+      "comment": "PowerShell lancé avec une commande encodée en Base64",
+      "enabled": true,
+      "score": 1,
+      "techniqueID": "T1027.010"
+    },
+    {
+      "comment": "Scan de ports (nombreux ports distincts refusés pour une même source) ; Connexion refusée par le firewall ; Scan réseau détecté par l'IDS",
+      "enabled": true,
+      "score": 3,
+      "techniqueID": "T1046"
+    },
+    {
+      "comment": "PowerShell lancé avec une commande encodée en Base64",
+      "enabled": true,
+      "score": 1,
+      "techniqueID": "T1059.001"
+    },
+    {
+      "comment": "Téléchargement exécuté directement par un shell",
+      "enabled": true,
+      "score": 1,
+      "techniqueID": "T1059.004"
+    },
+    {
+      "comment": "Connexion sortante vers une adresse IP malveillante connue",
+      "enabled": true,
+      "score": 1,
+      "techniqueID": "T1071"
+    },
+    {
+      "comment": "Résolution ou accès à un domaine malveillant connu",
+      "enabled": true,
+      "score": 1,
+      "techniqueID": "T1071.004"
+    },
+    {
+      "comment": "Connexion réussie après un bruteforce (compte probablement compromis) ; Authentification réussie (toutes sources) ; Connexion réussie depuis une adresse IP malveillante connue",
+      "enabled": true,
+      "score": 3,
+      "techniqueID": "T1078"
+    },
+    {
+      "comment": "Téléchargement exécuté directement par un shell",
+      "enabled": true,
+      "score": 1,
+      "techniqueID": "T1105"
+    },
+    {
+      "comment": "Bruteforce d'authentification (échecs répétés depuis une même source) ; Connexion réussie après un bruteforce (compte probablement compromis) ; Échec d'authentification (toutes sources)",
+      "enabled": true,
+      "score": 3,
+      "techniqueID": "T1110"
+    },
+    {
+      "comment": "Échec d'authentification SSH",
+      "enabled": true,
+      "score": 1,
+      "techniqueID": "T1110.001"
+    },
+    {
+      "comment": "Règle de boîte aux lettres transférant le courrier (Microsoft 365)",
+      "enabled": true,
+      "score": 1,
+      "techniqueID": "T1114.003"
+    },
+    {
+      "comment": "Création d'un compte utilisateur Windows / Active Directory",
+      "enabled": true,
+      "score": 1,
+      "techniqueID": "T1136.001"
+    },
+    {
+      "comment": "Création d'un compte utilisateur Windows / Active Directory",
+      "enabled": true,
+      "score": 1,
+      "techniqueID": "T1136.002"
+    },
+    {
+      "comment": "Fichier ou processus dont l'empreinte est malveillante connue",
+      "enabled": true,
+      "score": 1,
+      "techniqueID": "T1204"
+    },
+    {
+      "comment": "Scanner de vulnérabilités web (User-Agent caractéristique)",
+      "enabled": true,
+      "score": 1,
+      "techniqueID": "T1595.002"
+    },
+    {
+      "comment": "Désactivation ou suppression de la journalisation AWS CloudTrail",
+      "enabled": true,
+      "score": 1,
+      "techniqueID": "T1685.002"
+    }
+  ],
+  "versions": {
+    "attack": "20",
+    "layer": "4.5",
+    "navigator": "5.1.0"
+  }
+}
