@@ -4,5 +4,5 @@ scipy==1.15.3
 scikit-learn==1.7.2
 pyod==2.0.5
 joblib==1.5.2
-nats-py==2.11.0
+nats-py==2.17.0
 httpx==0.28.1
