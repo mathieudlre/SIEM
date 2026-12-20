@@ -5,6 +5,16 @@ Les phases 0 à 7 ont été reconstituées à partir de l'historique Git.
 
 ## [Non publié]
 
+### Lot 10 — Détections statistiques
+#### Ajouté
+- **Moteur statistique** (`siem-correlate::stats`) : règles `rules/statistical/*.yml` de type `new_term` (valeur jamais vue pour une entité, après apprentissage, avec oubli) et `spike` (tranche au-dessus de moyenne + k écarts types et d'un minimum) ; s'appuient sur une règle Sigma d'entrée, la réduisent au silence ; état en temps des événements, persisté dans NATS KV, rechargement à chaud ; alertes expliquées (`rule.ruleset: statistical`).
+- 4 règles : adresse jamais vue pour un compte, exécutable jamais lancé sur un hôte, pic d'échecs par compte, pic d'échecs SSH par serveur ; règle de base `process_start_any`.
+- Scénarios `tests/statistical/` (un positif et un négatif par règle, exigés par les tests) ; `siemctl bench evaluate` et `siemctl coverage` incluent les règles statistiques.
+
+#### Corrigé
+- DEBT-23 : « Échec d'authentification SSH » n'alerte plus à chaque échec (entrée du pic par serveur) : 0 alerte sur 5 000 événements bénins au lieu de 55, précision 100 % (même graine).
+- RBA : `min_distinct_rules` ramené à 2 (les échecs isolés n'alertant plus, un bruteforce réussi donne deux règles).
+
 ### Lot 9 — Couverture ATT&CK, mesures, documentation
 #### Ajouté
 - **`siemctl coverage`** : couverture MITRE ATT&CK des règles (tags, révocations suivies, statut), synthèse, JSON, `docs/COVERAGE.md` généré et couche ATT&CK Navigator (`docs/coverage/`).

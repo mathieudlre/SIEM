@@ -14,6 +14,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use siem_correlate::CorrelationSnapshot;
 use siem_correlate::risk::RiskSnapshot;
+use siem_correlate::stats::StatSnapshot;
 use tracing::{info, warn};
 
 /// Version du format de l'instantané
@@ -28,6 +29,9 @@ pub struct EngineSnapshot {
     pub saved_at: Option<DateTime<Utc>>,
     pub correlation: CorrelationSnapshot,
     pub risk: RiskSnapshot,
+    /// Détections statistiques (lot 10) ; absent d'un instantané plus ancien : vide
+    #[serde(default)]
+    pub statistics: StatSnapshot,
 }
 
 pub struct StateStore {

@@ -1,0 +1,1 @@
+{"@timestamp":"2026-12-14T10:00:00.000Z","host":{"os":{"type":"linux"},"name":"victim-linux"},"destination":{"port":22},"source":{"ip":"172.19.0.2"},"event":{"action":"accept","outcome":"success","type":["connection","allowed"],"module":"firewall","dataset":"firewall.nftables","category":["network"]}}

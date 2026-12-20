@@ -20,6 +20,7 @@ use serde_json::Value;
 use siem_attack::{AttackCatalog, RiskModel};
 use siem_core::{Alert, EcsEvent};
 use siem_correlate::risk::{RbaConfig, RiskAccumulator, RiskSnapshot};
+use siem_correlate::stats::{StatEngine, load_statistical};
 use siem_correlate::{Checkpoint, Correlator, load_correlations};
 use siem_intel::{AbuseIpDb, LocalIocs, Misp, Otx, Provider, ProviderSlot, ThreatIntel};
 use siem_sigma::{Detector, DetectorConfig};
@@ -38,6 +39,8 @@ pub struct Pipeline {
     intel: ThreatIntel,
     /// Risque cumulé par entité (section `rba` de risk.yml ; absente : désactivé)
     rba: Option<RiskAccumulator>,
+    /// Détections statistiques : nouveau terme, pic (lot 10)
+    stats: StatEngine,
     /// Budget de la TI externe par lot d'alertes
     intel_budget: Duration,
     /// Plus récent horodatage d'événement vu (horloge de la corrélation)
@@ -54,6 +57,7 @@ pub struct Pipeline {
 pub struct PipelineCheckpoint {
     correlation: Checkpoint,
     risk: Option<RiskSnapshot>,
+    stats: StatEngine,
     last_seq: u64,
     watermark: Option<DateTime<Utc>>,
 }
@@ -69,6 +73,23 @@ fn load_rba(path: &Path) -> Result<Option<RbaConfig>> {
         std::fs::read_to_string(path).with_context(|| format!("lecture de {}", path.display()))?;
     let f: RiskFile = serde_saphyr::from_str(&text).context("section rba de risk.yml")?;
     Ok(f.rba.filter(|r| r.enabled))
+}
+
+/// Règles statistiques (rules/statistical) ; une règle d'entrée inconnue du
+/// détecteur est refusée : une règle qui n'écouterait rien serait un angle mort.
+fn load_stats(cfg: &Config, detector: &Detector) -> Result<StatEngine> {
+    let defs = load_statistical(&cfg.statistical_dir)
+        .map_err(|e| anyhow::anyhow!("règles statistiques : {e}"))?;
+    let engine = StatEngine::new(defs, cfg.correlation_max_groups);
+    let known: HashSet<String> = detector.rules().map(|(id, _)| id.to_owned()).collect();
+    let unknown = engine.unknown_inputs(&known);
+    if !unknown.is_empty() {
+        anyhow::bail!("règles statistiques : règle(s) d'entrée inconnue(s) {unknown:?}");
+    }
+    for d in engine.definitions() {
+        info!(rule_id = %d.id, kind = ?d.kind, input = %d.input, "détection statistique chargée : {}", d.title);
+    }
+    Ok(engine)
 }
 
 /// Empreinte des fichiers de règles (chemin, taille, date de modification) :
@@ -110,6 +131,7 @@ impl Pipeline {
             info!(rule_id = %d.id, kind = d.kind.as_str(), timespan = %d.timespan, "corrélation chargée : {}", d.title);
         }
         let correlator = Correlator::new(defs, cfg.correlation_max_groups);
+        let stats = load_stats(cfg, &detector)?;
         let attack = AttackCatalog::from_file(&cfg.attack_catalog).context("catalogue ATT&CK")?;
         let risk = RiskModel::from_file(&cfg.risk_model).context("modèle de risque")?;
         let rba = load_rba(&cfg.risk_model)?;
@@ -131,6 +153,7 @@ impl Pipeline {
             risk,
             intel,
             rba: rba.map(RiskAccumulator::new),
+            stats,
             intel_budget: cfg.intel_budget,
             watermark: None,
             last_seq: 0,
@@ -149,8 +172,15 @@ impl Pipeline {
             logsources_file: cfg.logsources_file.clone(),
         })?;
         let defs = load_correlations(&cfg.rules_dir).context("règles de corrélation")?;
+        let mut stats = load_stats(cfg, &detector)?;
+        stats.restore(self.stats.snapshot());
         self.detector = detector;
+        self.stats = stats;
         Ok(self.correlator.replace_definitions(defs))
+    }
+
+    pub fn statistical_count(&self) -> usize {
+        self.stats.definitions().len()
     }
 
     pub fn correlation_groups(&self) -> usize {
@@ -173,6 +203,7 @@ impl Pipeline {
             saved_at: Some(Utc::now()),
             correlation: self.correlator.snapshot(),
             risk: self.rba.as_ref().map(|r| r.snapshot()).unwrap_or_default(),
+            statistics: self.stats.snapshot(),
         }
     }
 
@@ -183,6 +214,14 @@ impl Pipeline {
         self.last_seq = snap.last_seq;
         let (kept, dropped) = self.correlator.restore(snap.correlation);
         let entities = self.rba.as_mut().map_or(0, |r| r.restore(snap.risk));
+        let (stat_kept, stat_dropped) = self.stats.restore(snap.statistics);
+        if stat_kept + stat_dropped > 0 {
+            info!(
+                kept = stat_kept,
+                dropped = stat_dropped,
+                "état des détections statistiques repris"
+            );
+        }
         (kept, dropped, entities)
     }
 
@@ -190,6 +229,7 @@ impl Pipeline {
         PipelineCheckpoint {
             correlation: self.correlator.checkpoint(),
             risk: self.rba.as_ref().map(|r| r.snapshot()),
+            stats: self.stats.clone(),
             last_seq: self.last_seq,
             watermark: self.watermark,
         }
@@ -199,6 +239,7 @@ impl Pipeline {
     /// reprise, pour que ses événements ne soient pas comptés deux fois.
     pub fn rollback(&mut self, cp: PipelineCheckpoint) {
         self.correlator.rollback(cp.correlation);
+        self.stats = cp.stats;
         if let (Some(r), Some(snap)) = (self.rba.as_mut(), cp.risk) {
             let cfg = r.config().clone();
             let mut fresh = RiskAccumulator::new(cfg);
@@ -225,11 +266,15 @@ impl Pipeline {
         // 3. Corrélation ; un événement déjà compté avant le redémarrage (séquence
         // couverte par l'instantané) ne l'est pas une seconde fois
         let ids: Vec<String> = matches.iter().map(|m| m.rule_id.clone()).collect();
-        let correlations = if seq > 0 && seq <= self.restored_seq {
+        let (correlations, statistical) = if seq > 0 && seq <= self.restored_seq {
             counter!("siem_correlation_replayed_skipped_total").increment(1);
-            vec![]
+            (vec![], vec![])
         } else {
-            self.correlator.process(ts, raw, &ids)
+            (
+                self.correlator.process(ts, raw, &ids),
+                // 3 bis. Détections statistiques : nouveau terme, pic (lot 10)
+                self.stats.process(ts, raw, &ids),
+            )
         };
         self.last_seq = self.last_seq.max(seq);
 
@@ -237,7 +282,7 @@ impl Pipeline {
         let source_id = seq.to_string();
         let mut alerts: Vec<Alert> = matches
             .iter()
-            .filter(|m| !self.correlator.is_silent(&m.rule_id))
+            .filter(|m| !self.correlator.is_silent(&m.rule_id) && !self.stats.is_silent(&m.rule_id))
             .map(|m| Alert::from_match(m, &event, raw, &source_id, now))
             .collect();
         alerts.extend(
@@ -245,6 +290,11 @@ impl Pipeline {
                 .iter()
                 .map(|c| Alert::from_correlation(c, &event, raw, &source_id, now)),
         );
+        alerts.extend(statistical.iter().map(|c| {
+            let mut a = Alert::from_correlation(c, &event, raw, &source_id, now);
+            a.rule.ruleset = "statistical".into();
+            a
+        }));
         alerts
     }
 
@@ -313,6 +363,8 @@ impl Pipeline {
             if evicted > 0 {
                 counter!("siem_correlation_groups_evicted_total").increment(evicted as u64);
             }
+            self.stats.evict(w);
+            gauge!("siem_statistical_groups").set(self.stats.group_count() as f64);
             if let Some(r) = self.rba.as_mut() {
                 r.evict(w);
                 gauge!("siem_rba_entities").set(r.len() as f64);
@@ -420,6 +472,7 @@ mod tests {
             attack_catalog: root.join("attack/enterprise-attack.json"),
             risk_model: root.join("attack/risk.yml"),
             local_iocs: root.join("intel/local_iocs.yml"),
+            statistical_dir: root.join("statistical"),
             correlation_max_groups: 1000,
             state_bucket: "CORRELATION".into(),
             state_save_interval: Duration::from_secs(30),

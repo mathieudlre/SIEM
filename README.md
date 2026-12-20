@@ -32,6 +32,7 @@ La suite est organisée en **lots** (audit, architecture cible et roadmap dans [
 | 7 | Gestion des incidents : cycle de vie à 8 états, regroupement automatique des alertes (même source ou même hôte, alertes de contexte), timeline, tâches, preuves hachées en ajout seul, rapport Markdown, MTTA et MTTR | ✅ |
 | 8 | Moteur : état de corrélation persistant (NATS KV) et point de reprise par lot, rechargement à chaud des règles, budget de temps pour la TI externe, risque cumulé par entité (RBA), IOC locaux avec expiration et décroissance (IP, domaines, SHA-256) | ✅ |
 | 9 | Couverture ATT&CK générée (`siemctl coverage`, couche ATT&CK Navigator), cycle de vie `status` des règles, mesures reproductibles (`siemctl bench evaluate` et `bench load`, premiers résultats mesurés), masquage des notifications, README allégé | ✅ |
+| 10 | Détections statistiques déterministes (`new_term`, `spike`) sur règles Sigma d'entrée, état persisté ; faux positifs du bruit bénin ramenés de 55 à 0 (précision 39,6 % → 100 %, rappel 100 %) | ✅ |
 
 ## Architecture
 

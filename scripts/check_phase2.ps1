@@ -19,8 +19,9 @@ function Invoke-OsSearch($index, $body) {
         "https://localhost:9200/$index/_search" --data-binary '@-' | ConvertFrom-Json
 }
 
+# Lot 10 : « Échec SSH » (619aa7d2…) ne produit plus d'alerte par échec ; il alimente
+# la détection statistique « Pic d'échecs SSH sur un serveur » (DEBT-23).
 $rules = [ordered]@{
-    '619aa7d2-1ed9-4e1a-be2a-b921f0b260cc' = 'Échec SSH'
     '5c9385ea-b88d-4260-afdd-2afdec343b00' = 'curl | sh'
     '9060082f-6da6-4a74-bc7e-3bb0159414c7' = 'Lecture de /etc/shadow'
 }
@@ -58,21 +59,11 @@ foreach ($id in $rules.Keys) {
         "$n alerte(s)"
     }
 }
-Test-Step 'Échecs SSH : une alerte par échec (2 attendues au moins)' {
-    $n = [int]$counts['619aa7d2-1ed9-4e1a-be2a-b921f0b260cc']
-    if ($n -lt 2) { throw "$n alerte(s)" }
-    "$n"
-}
-
-Test-Step 'Connexion réussie : aucune alerte' {
-    # siem.source_event est stocké mais pas indexé (pas de requête possible dessus) :
-    # on relit les alertes SSH et on vérifie que chacune porte sur un échec.
-    $ssh = Invoke-OsSearch 'siem-alerts-*' (@{ size = 50; _source = @('siem.source_event.event.outcome'); query = @{ bool = @{ filter = @(
-        @{ range = @{ '@timestamp' = @{ gte = $start } } },
-        @{ term  = @{ 'rule.id' = '619aa7d2-1ed9-4e1a-be2a-b921f0b260cc' } } ) } } } | ConvertTo-Json -Depth 10 -Compress)
-    $bad = @($ssh.hits.hits | Where-Object { $_._source.siem.source_event.event.outcome -ne 'failure' })
-    if ($bad.Count -gt 0) { throw "$($bad.Count) alerte(s) sur un événement non 'failure'" }
-    "toutes les alertes SSH portent sur des échecs"
+Test-Step 'Échecs SSH isolés et connexion réussie : aucune alerte (lot 10)' {
+    # deux échecs isolés ne font pas un pic ; une connexion réussie n'alerte pas seule
+    $n = [int]$counts['619aa7d2-1ed9-4e1a-be2a-b921f0b260cc'] + [int]$counts['13045359-d60b-496b-878e-67b26dcf90b0']
+    if ($n -ne 0) { throw "$n alerte(s) « Échec SSH » ou « Authentification réussie »" }
+    'aucune (échecs réduits au silence, entrée du pic par serveur)'
 }
 
 Test-Step 'Contenu d''une alerte (ECS + ATT&CK)' {

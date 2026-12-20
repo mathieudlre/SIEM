@@ -64,7 +64,45 @@ Ajouter une règle :
 
 Mesurés par `siemctl bench evaluate` sur un bruit de fond bénin synthétique (connexions réussies, navigation web, commandes courantes, PowerShell de script, téléchargements légitimes, fautes de frappe rares). Les résultats datés sont dans [BENCHMARKS.md](BENCHMARKS.md) §7. Pistes de réduction déjà en place : silence après déclenchement, détections d'entrée silencieuses, RBA qui exige plusieurs règles distinctes, IOC qui vieillissent.
 
-## 5. Référence détaillée (déplacée du README au lot 9)
+**Exemple mesuré (lots 9 et 10).** Au lot 9, « Échec d'authentification SSH » alertait à chaque échec : 55 alertes `low` sur 5 000 événements bénins (une par faute de frappe), précision globale de 39,6 %. Au lot 10, cette règle devient l'entrée de la détection statistique « Pic d'échecs SSH sur un serveur », qui la réduit au silence : **0 alerte** sur le même bruit (même graine), **précision 100 %, rappel 100 %** (69 cas et 15 scénarios étiquetés). Les attaques d'une même adresse restent couvertes par la corrélation « bruteforce ».
+
+## 5. Détections statistiques (lot 10)
+
+Deux types déterministes, à côté de Sigma, dans `rules/statistical/*.yml`. Comme une corrélation, une règle statistique s'appuie sur une **règle Sigma d'entrée** (quels événements comptent) et sur des champs de **regroupement** (l'entité) ; par défaut, elle réduit sa règle d'entrée au silence (`silence_input: true`).
+
+| Type | Déclenche quand | Paramètres |
+|---|---|---|
+| `new_term` | une valeur de `field` n'a jamais été vue pour l'entité, après une période d'apprentissage | `field`, `learning_minutes`, `forget_days` |
+| `spike` | la tranche courante dépasse `min_count` ET la moyenne des tranches précédentes + `threshold_sigma` écarts types | `bucket_minutes`, `history_buckets`, `threshold_sigma`, `min_count` |
+
+```yaml
+id: 3b9f6c20-8e1d-4a57-b2f4-91d0c7a6e5b8
+title: Pic d'échecs d'authentification sur un compte
+type: spike
+level: medium
+tags: [attack.credential-access, attack.t1110]
+input: af77814d-d2b8-447a-a0e5-864ab4050b9f   # auth_failure_any (règle Sigma)
+group_by: [user.name]
+bucket_minutes: 5
+history_buckets: 12
+threshold_sigma: 3
+min_count: 10
+```
+
+| Règle livrée | Type | Entrée | Entité |
+|---|---|---|---|
+| Connexion d'un compte depuis une adresse jamais vue | `new_term` (24 h d'apprentissage) | `auth_success_any` | compte |
+| Exécutable jamais lancé sur cet hôte | `new_term` (24 h) | `process_start_any` (nouvelle règle de base) | hôte |
+| Pic d'échecs d'authentification sur un compte | `spike` (5 min, 12 tranches, 3σ, 10 au moins) | `auth_failure_any` | compte |
+| Pic d'échecs SSH sur un serveur | `spike` (5 min, 12 tranches, 3σ, 20 au moins) | `lnx_ssh_auth_failure` | hôte |
+
+- **Explication** : l'alerte porte la valeur nouvelle et le nombre de valeurs connues (`new_term`), ou le compte de la tranche, la moyenne, l'écart type et le seuil (`spike`) ; `rule.ruleset` = `statistical`.
+- **Temps** : celui des événements, comme la corrélation. **État** : persisté dans l'instantané NATS KV (`statistics`), repris au redémarrage pour les règles inchangées ; rechargement à chaud avec les autres règles.
+- **Contrôles au chargement** : type et paramètres validés, identifiants uniques, règle d'entrée connue du détecteur ; sinon, le moteur refuse la règle.
+- **Tests** : `tests/statistical/<scénario>/` (`events.json` + `expect.yml`) ; chaque règle statistique doit avoir un scénario positif **et** un négatif (`cargo test -p siem-correlate --test statistical`).
+- **Limites** : l'apprentissage de 24 h des `new_term` est plus long que le bruit de fond synthétique de l'évaluation (2,8 h) ; leur taux de faux positifs réel dépend des habitudes du parc (postes nomades, mises à jour), non mesuré ici. Pas de saisonnalité (jour, nuit, semaine) dans les `spike`.
+
+## 6. Référence détaillée (déplacée du README au lot 9)
 
 ### Le moteur de détection (Rust)
 

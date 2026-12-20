@@ -14,6 +14,7 @@ use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use siem_correlate::stats::{StatEngine, load_statistical};
 use siem_correlate::{Correlator, load_correlations};
 use siem_sigma::{Detector, DetectorConfig};
 use std::collections::BTreeMap;
@@ -155,27 +156,39 @@ fn ratio(a: u64, b: u64) -> Option<f64> {
     (b > 0).then(|| a as f64 / b as f64)
 }
 
-fn repo_detector(repo: &Path) -> Result<(Detector, Correlator)> {
+fn repo_detector(repo: &Path) -> Result<(Detector, Correlator, StatEngine)> {
     let detector = Detector::load(&DetectorConfig {
         rules_dir: repo.join("rules/sigma"),
         pipeline_file: repo.join("rules/mappings/ecs.yml"),
         logsources_file: repo.join("rules/mappings/logsources.yml"),
     })?;
     let defs = load_correlations(&repo.join("rules/sigma"))?;
-    Ok((detector, Correlator::new(defs, 100_000)))
+    let stats = load_statistical(&repo.join("rules/statistical")).map_err(anyhow::Error::msg)?;
+    Ok((
+        detector,
+        Correlator::new(defs, 100_000),
+        StatEngine::new(stats, 100_000),
+    ))
 }
 
-/// Règles déclenchées en alerte par un événement (détections non silencieuses +
-/// corrélations), comme dans le moteur
-fn alerts_for(det: &Detector, corr: &mut Correlator, ev: &Value, ts: DateTime<Utc>) -> Vec<String> {
+/// Règles déclenchées en alerte par un événement (détections non silencieuses,
+/// corrélations, détections statistiques), comme dans le moteur
+fn alerts_for(
+    det: &Detector,
+    corr: &mut Correlator,
+    stats: &mut StatEngine,
+    ev: &Value,
+    ts: DateTime<Utc>,
+) -> Vec<String> {
     let matches = det.detect(ev);
     let ids: Vec<String> = matches.iter().map(|m| m.rule_id.clone()).collect();
     let mut out: Vec<String> = matches
         .iter()
-        .filter(|m| !corr.is_silent(&m.rule_id))
+        .filter(|m| !corr.is_silent(&m.rule_id) && !stats.is_silent(&m.rule_id))
         .map(|m| m.rule_id.clone())
         .collect();
     out.extend(corr.process(ts, ev, &ids).into_iter().map(|c| c.rule_id));
+    out.extend(stats.process(ts, ev, &ids).into_iter().map(|c| c.rule_id));
     out
 }
 
@@ -189,12 +202,18 @@ fn read_json(p: &Path) -> Result<Value> {
 }
 
 pub fn evaluate(repo: &Path, seed: u64, benign: u64) -> Result<Evaluation> {
-    let (det, corr) = repo_detector(repo)?;
+    let (det, corr, stat_engine) = repo_detector(repo)?;
     let titles: BTreeMap<String, String> = det
         .rules()
         .map(|(id, t)| (id.to_owned(), t.to_owned()))
         .chain(
             corr.definitions()
+                .iter()
+                .map(|d| (d.id.clone(), d.title.clone())),
+        )
+        .chain(
+            stat_engine
+                .definitions()
                 .iter()
                 .map(|d| (d.id.clone(), d.title.clone())),
         )
@@ -270,15 +289,21 @@ pub fn evaluate(repo: &Path, seed: u64, benign: u64) -> Result<Evaluation> {
         }
     }
 
-    // 2. Scénarios de corrélation : nombre d'alertes attendu par corrélation
+    // 2. Scénarios de corrélation et statistiques (lot 10) : nombre d'alertes
+    //    attendu par corrélation ou règle statistique
     let mut scenarios = 0;
-    let mut sdirs: Vec<PathBuf> = std::fs::read_dir(repo.join("tests/correlation"))?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.is_dir())
-        .collect();
+    let mut sdirs: Vec<PathBuf> = vec![];
+    for root in ["tests/correlation", "tests/statistical"] {
+        if let Ok(rd) = std::fs::read_dir(repo.join(root)) {
+            sdirs.extend(
+                rd.filter_map(|e| e.ok().map(|e| e.path()))
+                    .filter(|p| p.is_dir()),
+            );
+        }
+    }
     sdirs.sort();
     for dir in sdirs {
-        let (_, mut c) = repo_detector(repo)?;
+        let (_, mut c, mut s) = repo_detector(repo)?;
         let expect: Expect =
             serde_saphyr::from_str(&std::fs::read_to_string(dir.join("expect.yml"))?)?;
         let mut got: BTreeMap<String, usize> = BTreeMap::new();
@@ -292,7 +317,11 @@ pub fn evaluate(repo: &Path, seed: u64, benign: u64) -> Result<Evaluation> {
                 .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
                 .map_or_else(Utc::now, |d| d.with_timezone(&Utc));
             let ids: Vec<String> = det.detect(&ev).iter().map(|m| m.rule_id.clone()).collect();
-            for cm in c.process(ts, &ev, &ids) {
+            for cm in c
+                .process(ts, &ev, &ids)
+                .into_iter()
+                .chain(s.process(ts, &ev, &ids))
+            {
                 *got.entry(cm.rule_id).or_default() += 1;
             }
         }
@@ -317,7 +346,7 @@ pub fn evaluate(repo: &Path, seed: u64, benign: u64) -> Result<Evaluation> {
 
     // 3. Bruit de fond bénin : toute alerte est un faux positif
     let templates = load_templates(&repo.join("benchmarks/templates/ecs-benign"))?;
-    let (_, mut c) = repo_detector(repo)?;
+    let (_, mut c, mut s) = repo_detector(repo)?;
     let mut rng = Rng::new(seed);
     let start = DateTime::parse_from_rfc3339("2026-12-01T08:00:00Z")
         .map(|d| d.with_timezone(&Utc))
@@ -339,7 +368,7 @@ pub fn evaluate(repo: &Path, seed: u64, benign: u64) -> Result<Evaluation> {
                 attacker: "",
             },
         )?;
-        for id in alerts_for(&det, &mut c, &ev, ts) {
+        for id in alerts_for(&det, &mut c, &mut s, &ev, ts) {
             benign_alerts += 1;
             *by_rule
                 .entry(titles.get(&id).cloned().unwrap_or(id.clone()))
@@ -386,7 +415,7 @@ impl Evaluation {
     pub fn markdown(&self) -> String {
         let pct = |v: Option<f64>| v.map_or("—".to_owned(), |x| format!("{:.1} %", 100.0 * x));
         let mut m = format!(
-            "| Mesure | Valeur |\n|---|---|\n| Graine | {} |\n| Cas de détection étiquetés | {} |\n| Scénarios de corrélation | {} |\n| Événements bénins synthétiques | {} |\n| Alertes sur le bruit bénin | {} ({:.2} pour 1 000 événements) |\n| Précision globale | {} |\n| Rappel global | {} |\n| Débit du détecteur seul (1 cœur) | {:.0} événements/s |\n\n",
+            "| Mesure | Valeur |\n|---|---|\n| Graine | {} |\n| Cas de détection étiquetés | {} |\n| Scénarios (corrélation et statistiques) | {} |\n| Événements bénins synthétiques | {} |\n| Alertes sur le bruit bénin | {} ({:.2} pour 1 000 événements) |\n| Précision globale | {} |\n| Rappel global | {} |\n| Débit du détecteur seul (1 cœur) | {:.0} événements/s |\n\n",
             self.seed,
             self.detection_cases,
             self.correlation_scenarios,

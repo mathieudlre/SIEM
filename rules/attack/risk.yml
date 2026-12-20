@@ -37,9 +37,10 @@ rba:
   threshold: 120
   half_life_minutes: 120
   silence_minutes: 60
-  # au moins 3 règles différentes : 5 échecs SSH (même règle) puis la corrélation
-  # « bruteforce » ne suffisent pas ; une connexion RÉUSSIE après bruteforce, si.
-  min_distinct_rules: 3
+  # au moins 2 règles différentes : un même signal répété ne suffit pas. Depuis le
+  # lot 10, les échecs SSH isolés n'alertent plus : un bruteforce qui échoue donne
+  # une seule alerte (60 points) ; un bruteforce RÉUSSI en donne deux (60 + 95).
+  min_distinct_rules: 2
   entities:
     - host.name
     - user.name

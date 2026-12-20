@@ -56,8 +56,11 @@ async fn main() -> Result<()> {
     info!(version = env!("CARGO_PKG_VERSION"), metrics = %cfg.metrics_addr, "démarrage de siem-engine");
 
     let mut pipeline = Pipeline::load(&cfg)?;
-    gauge!(RULES_LOADED)
-        .set((pipeline.detector.rule_count() + pipeline.correlation_count()) as f64);
+    gauge!(RULES_LOADED).set(
+        (pipeline.detector.rule_count()
+            + pipeline.correlation_count()
+            + pipeline.statistical_count()) as f64,
+    );
     for (id, title) in pipeline.detector.rules() {
         info!(rule_id = id, "règle chargée : {title}");
     }
@@ -131,7 +134,8 @@ async fn main() -> Result<()> {
     }
     let mut last_save = Instant::now();
     let mut saved_seq = pipeline.last_seq();
-    let mut rules_print = pipeline::rules_fingerprint(&cfg.rules_dir);
+    let mut rules_print = pipeline::rules_fingerprint(&cfg.rules_dir)
+        + &pipeline::rules_fingerprint(&cfg.statistical_dir);
     let mut last_rules_check = Instant::now();
 
     let shutdown = shutdown_signal();
@@ -179,13 +183,13 @@ async fn main() -> Result<()> {
                         // Rechargement à chaud des règles (fichiers modifiés)
                         if last_rules_check.elapsed() >= cfg.rules_reload_interval {
                             last_rules_check = Instant::now();
-                            let print = pipeline::rules_fingerprint(&cfg.rules_dir);
+                            let print = pipeline::rules_fingerprint(&cfg.rules_dir) + &pipeline::rules_fingerprint(&cfg.statistical_dir);
                             if print != rules_print {
                                 match pipeline.reload_rules(&cfg) {
                                     Ok((kept, dropped)) => {
                                         rules_print = print;
                                         counter!("siem_rules_reloads_total").increment(1);
-                                        gauge!(RULES_LOADED).set((pipeline.detector.rule_count() + pipeline.correlation_count()) as f64);
+                                        gauge!(RULES_LOADED).set((pipeline.detector.rule_count() + pipeline.correlation_count() + pipeline.statistical_count()) as f64);
                                         info!(rules = pipeline.detector.rule_count(), correlations = pipeline.correlation_count(), groups_kept = kept, groups_dropped = dropped, "règles rechargées");
                                     }
                                     Err(e) => {

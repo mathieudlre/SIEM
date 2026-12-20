@@ -29,6 +29,8 @@ pub struct Config {
     pub attack_catalog: PathBuf,
     pub risk_model: PathBuf,
     pub local_iocs: PathBuf,
+    /// Règles statistiques (lot 10) : rules/statistical
+    pub statistical_dir: PathBuf,
     pub correlation_max_groups: usize,
     /// Bucket NATS KV de l'état (lot 8, ADR-0012)
     pub state_bucket: String,
@@ -83,6 +85,7 @@ impl Config {
             attack_catalog: rules_root.join("attack/enterprise-attack.json"),
             risk_model: rules_root.join("attack/risk.yml"),
             local_iocs: rules_root.join("intel/local_iocs.yml"),
+            statistical_dir: rules_root.join("statistical"),
             correlation_max_groups: parse("CORRELATION_MAX_GROUPS", 100_000)?,
             state_bucket: var_or("STATE_BUCKET", "CORRELATION"),
             state_save_interval: Duration::from_secs(parse("STATE_SAVE_INTERVAL_SECS", 30)?),

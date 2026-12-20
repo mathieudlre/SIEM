@@ -1,6 +1,7 @@
 //! `siemctl coverage` : couverture MITRE ATT&CK des règles (lot 9).
 //!
-//! Lit les règles de `rules/sigma/` (détections et corrélations), leurs tags
+//! Lit les règles de `rules/sigma/` (détections et corrélations) et de
+//! `rules/statistical/` (lot 10), leurs tags
 //! `attack.tXXXX` et `attack.<tactique>` et leur `status`, puis les rapproche du
 //! catalogue ATT&CK du dépôt (révocations suivies). Sorties : synthèse lisible,
 //! JSON, tableau Markdown (docs/COVERAGE.md) et couche ATT&CK Navigator.
@@ -30,6 +31,9 @@ struct RuleFile {
     /// présent pour une règle de corrélation
     #[serde(default)]
     correlation: Option<Value>,
+    /// présent pour une règle statistique (lot 10)
+    #[serde(default, rename = "type")]
+    stat_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -90,13 +94,23 @@ fn retired(status: &str) -> bool {
     matches!(status, "deprecated" | "unsupported")
 }
 
-pub fn analyze(rules_dir: &Path, catalog: &AttackCatalog) -> Result<Report> {
+/// `dirs` : dossiers de règles (rules/sigma, rules/statistical) ; un dossier absent est ignoré
+pub fn analyze(dirs: &[&Path], catalog: &AttackCatalog) -> Result<Report> {
     let mut files = vec![];
-    collect(rules_dir, &mut files)?;
+    for d in dirs {
+        if d.exists() {
+            let mut f = vec![];
+            collect(d, &mut f)?;
+            files.extend(
+                f.into_iter()
+                    .map(|p| (d.parent().unwrap_or(d).to_path_buf(), p)),
+            );
+        }
+    }
     files.sort();
     let mut rules = vec![];
     let mut unknown = BTreeSet::new();
-    for path in &files {
+    for (root, path) in &files {
         let text = std::fs::read_to_string(path)?;
         let r: RuleFile = serde_saphyr::from_str(&text)
             .with_context(|| format!("règle illisible : {}", path.display()))?;
@@ -121,12 +135,14 @@ pub fn analyze(rules_dir: &Path, catalog: &AttackCatalog) -> Result<Report> {
             level: r.level.unwrap_or_else(|| "medium".into()),
             kind: if r.correlation.is_some() {
                 "correlation"
+            } else if r.stat_type.is_some() {
+                "statistical"
             } else {
                 "detection"
             },
             techniques: techniques.into_iter().collect(),
             path: path
-                .strip_prefix(rules_dir)
+                .strip_prefix(root)
                 .unwrap_or(path)
                 .display()
                 .to_string()
@@ -337,8 +353,10 @@ mod tests {
     fn repository_rules_are_all_mapped_to_known_techniques() {
         let catalog =
             AttackCatalog::from_file(&repo().join("rules/attack/enterprise-attack.json")).unwrap();
-        let r = analyze(&repo().join("rules/sigma"), &catalog).unwrap();
+        let (sigma, stats) = (repo().join("rules/sigma"), repo().join("rules/statistical"));
+        let r = analyze(&[&sigma, &stats], &catalog).unwrap();
         assert!(r.rules.len() >= 17);
+        assert!(r.rules.iter().any(|x| x.kind == "statistical"));
         assert!(r.techniques.len() >= 10, "{}", r.summary());
         assert!(
             r.unknown_tags.is_empty(),
@@ -372,7 +390,7 @@ mod tests {
             "title: B\nid: b\nstatus: deprecated\ntags: [attack.t1059]\n",
         )
         .unwrap();
-        let r = analyze(&dir, &catalog).unwrap();
+        let r = analyze(&[&dir], &catalog).unwrap();
         assert_eq!(r.techniques.len(), 1);
         assert_eq!(r.by_status["deprecated"], 1);
     }

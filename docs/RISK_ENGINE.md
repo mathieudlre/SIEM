@@ -34,11 +34,11 @@ flowchart LR
 |---|---|---|
 | `threshold` | 120 | Risque cumulé qui déclenche l'alerte |
 | `half_life_minutes` | 120 | Le risque d'une entité est divisé par deux toutes les 2 h (temps des événements) |
-| `min_distinct_rules` | 3 | Contributions récentes d'au moins 3 règles **différentes** |
+| `min_distinct_rules` | 2 | Contributions récentes d'au moins 2 règles **différentes** (3 au lot 8 ; ramené à 2 au lot 10, quand les échecs SSH isolés ont cessé d'alerter) |
 | `silence_minutes` | 60 | Pas de nouvelle alerte RBA pour l'entité pendant 1 h |
 | `entities` | `host.name`, `user.name`, `source.ip` | Entités suivies |
 
-**Pourquoi la diversité des règles.** Cinq échecs SSH rapportent 5 × 25 = 125 points, au-dessus du seuil, alors qu'il s'agit d'un seul signal répété, déjà couvert par la corrélation « bruteforce ». Exiger trois règles distinctes réserve l'alerte RBA à une **combinaison** de signaux : échecs, bruteforce, puis connexion réussie, par exemple.
+**Pourquoi la diversité des règles.** Au lot 8, cinq échecs SSH rapportaient 5 × 25 = 125 points, au-dessus du seuil, alors qu'il s'agit d'un seul signal répété, déjà couvert par la corrélation « bruteforce ». La condition de diversité réserve l'alerte RBA à une **combinaison** de signaux. Depuis le lot 10, les échecs isolés n'alertent plus (ils alimentent le pic d'échecs par serveur) : deux règles distinctes suffisent, et un bruteforce réussi (« bruteforce » 60 + « connexion réussie après bruteforce » 95) déclenche l'alerte RBA, pas un bruteforce qui échoue.
 
 **L'alerte RBA** (`rule.id` = `5b1d0f4e-7c2a-4e8b-9a61-52b3a0e1c0de`, `rule.ruleset` = `rba`, niveau `high`) porte dans `siem.correlation` l'entité, le risque cumulé et la liste des règles contributrices ; sa description détaille chaque contribution (« Échec d'authentification SSH (+25) ; ... »). Une alerte RBA ne nourrit jamais le risque. Comme toute alerte grave, elle est regroupée en incident par `siem-api` (lot 7).
 

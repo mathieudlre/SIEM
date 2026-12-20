@@ -6,7 +6,7 @@
       "#c6dbef",
       "#08519c"
     ],
-    "maxValue": 3,
+    "maxValue": 4,
     "minValue": 0
   },
   "hideDisabled": false,
@@ -65,9 +65,9 @@
       "techniqueID": "T1071.004"
     },
     {
-      "comment": "Connexion réussie après un bruteforce (compte probablement compromis) ; Authentification réussie (toutes sources) ; Connexion réussie depuis une adresse IP malveillante connue",
+      "comment": "Connexion réussie après un bruteforce (compte probablement compromis) ; Authentification réussie (toutes sources) ; Connexion réussie depuis une adresse IP malveillante connue ; Connexion d'un compte depuis une adresse jamais vue",
       "enabled": true,
-      "score": 3,
+      "score": 4,
       "techniqueID": "T1078"
     },
     {
@@ -77,15 +77,15 @@
       "techniqueID": "T1105"
     },
     {
-      "comment": "Bruteforce d'authentification (échecs répétés depuis une même source) ; Connexion réussie après un bruteforce (compte probablement compromis) ; Échec d'authentification (toutes sources)",
+      "comment": "Bruteforce d'authentification (échecs répétés depuis une même source) ; Connexion réussie après un bruteforce (compte probablement compromis) ; Échec d'authentification (toutes sources) ; Pic d'échecs d'authentification sur un compte",
       "enabled": true,
-      "score": 3,
+      "score": 4,
       "techniqueID": "T1110"
     },
     {
-      "comment": "Échec d'authentification SSH",
+      "comment": "Échec d'authentification SSH ; Pic d'échecs SSH sur un serveur",
       "enabled": true,
-      "score": 1,
+      "score": 2,
       "techniqueID": "T1110.001"
     },
     {
@@ -107,9 +107,9 @@
       "techniqueID": "T1136.002"
     },
     {
-      "comment": "Fichier ou processus dont l'empreinte est malveillante connue",
+      "comment": "Fichier ou processus dont l'empreinte est malveillante connue ; Exécutable jamais lancé sur cet hôte",
       "enabled": true,
-      "score": 1,
+      "score": 2,
       "techniqueID": "T1204"
     },
     {
