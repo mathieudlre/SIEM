@@ -17,13 +17,13 @@ tokio.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 metrics.workspace = true
+chrono.workspace = true
 ipnet = "2.12.3"
 moka = { version = "0.12.16", features = ["sync"] }
 governor = "0.10.4"
 
 [dev-dependencies]
 wiremock = "0.6.5"
-chrono.workspace = true
 
 [lints]
 workspace = true

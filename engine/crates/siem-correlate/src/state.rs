@@ -1,6 +1,7 @@
 //! État d'un groupe (une corrélation × une entité) et logique de fenêtre.
 
 use crate::engine::{CorrelationDef, Kind};
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 
 /// Résultat d'un déclenchement : valeur agrégée et bornes temporelles (ms).
@@ -11,7 +12,8 @@ pub struct Fired {
     pub last_ms: i64,
 }
 
-#[derive(Debug, Default)]
+/// Sérialisable : instantané de l'état dans NATS KV (lot 8, ADR-0012).
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
 pub struct GroupState {
     /// event_count : horodatages des déclenchements, du plus ancien au plus récent
     events: VecDeque<i64>,

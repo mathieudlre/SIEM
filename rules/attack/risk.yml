@@ -25,3 +25,22 @@ critical_assets:
     - administrator
     - root
     - admin
+
+# Risque cumulé par entité (Risk-Based Alerting, lot 8). Le score de chaque
+# alerte s'ajoute au risque de ses entités ; le risque décroît de moitié toutes
+# les half_life_minutes. Au-delà de threshold : alerte RBA (niveau high) qui liste
+# les alertes contributrices, puis silence pendant silence_minutes.
+# Exemple : trois alertes low (25) de règles différentes et une medium (50) sur le même hôte en moins
+# d'une heure (25 + 25 + 25 + 50 = 125) dépassent le seuil de 120.
+rba:
+  enabled: true
+  threshold: 120
+  half_life_minutes: 120
+  silence_minutes: 60
+  # au moins 3 règles différentes : 5 échecs SSH (même règle) puis la corrélation
+  # « bruteforce » ne suffisent pas ; une connexion RÉUSSIE après bruteforce, si.
+  min_distinct_rules: 3
+  entities:
+    - host.name
+    - user.name
+    - source.ip

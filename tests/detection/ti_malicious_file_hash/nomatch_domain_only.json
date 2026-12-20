@@ -1,0 +1,1 @@
+{"@timestamp":"2026-12-20T09:00:00Z","host":{"name":"WKS-LAB01"},"dns":{"question":{"name":"beacon.c2.example"}},"event":{"module":"zeek","category":["network"]},"siem":{"intel":{"status":"match","indicators":[{"provider":"local","domain":"beacon.c2.example","confidence":"High"}],"matched_fields":["dns.question.name"]}}}

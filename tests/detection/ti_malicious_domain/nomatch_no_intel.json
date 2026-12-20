@@ -1,0 +1,1 @@
+{"@timestamp":"2026-12-20T09:00:00Z","host":{"name":"WKS-LAB01"},"dns":{"question":{"name":"www.example.org"}},"event":{"module":"zeek","category":["network"]}}

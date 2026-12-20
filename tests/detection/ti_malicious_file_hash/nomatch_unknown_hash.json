@@ -1,0 +1,1 @@
+{"@timestamp":"2026-12-20T09:00:00Z","host":{"name":"WKS-LAB01"},"process":{"executable":"C:\\Windows\\System32\\notepad.exe","hash":{"sha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"}},"event":{"module":"windows","code":"1","category":["process"]}}

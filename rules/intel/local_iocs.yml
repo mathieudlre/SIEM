@@ -12,3 +12,21 @@ indicators:
   - value: 198.51.100.23
     confidence: high
     description: "Serveur de charges du lab : curl | sh, PowerShell DownloadString (échantillons)"
+  # Lot 8 : domaines et empreintes, avec cycle de vie de l'indicateur.
+  # type : ip (défaut) | domain (sous-domaines compris) | sha256
+  # valid_until : date de fin d'usage ; added + decay_days : la confiance baisse
+  # d'un cran tous les decay_days jours (High -> Medium -> Low -> inactif).
+  - value: c2.example
+    type: domain
+    confidence: high
+    added: 2026-12-20
+    decay_days: 90
+    description: "Domaine de commande et contrôle du lab (TLD réservé .example, RFC 2606)"
+  - value: 275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f
+    type: sha256
+    confidence: high
+    description: "Fichier de test EICAR (inoffensif) : sert à tester la détection par empreinte"
+  - value: 198.51.100.200
+    confidence: medium
+    valid_until: 2026-06-30
+    description: "Exemple d'indicateur EXPIRÉ : ignoré par le moteur depuis le 30/06/2026"

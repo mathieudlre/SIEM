@@ -5,6 +5,22 @@ Les phases 0 à 7 ont été reconstituées à partir de l'historique Git.
 
 ## [Non publié]
 
+### Lot 8 — Moteur à état persistant, RBA, cycle de vie des IOC
+#### Ajouté
+- **État de corrélation persistant** (ADR-0012) : instantané dans le bucket NATS KV `CORRELATION` après acquittement (30 s au plus) et à l'arrêt ; reprise au démarrage des groupes des règles inchangées (empreinte de définition) ; événements déjà comptés ignorés ; format versionné.
+- **Point de reprise par lot** : un lot renvoyé en file (alertes non livrées) n'est plus compté deux fois.
+- **Rechargement à chaud des règles** (empreinte des fichiers, 30 s) ; règle invalide refusée sans arrêter le moteur.
+- **Budget de temps de la TI externe** (`INTEL_BUDGET_MS`, 2 s par lot) ; facteur de risque explicite quand la TI n'a pas été consultée.
+- **Risque cumulé par entité (RBA)** : décroissance exponentielle, seuil, diversité des règles, silence ; alerte RBA expliquée (contributions).
+- **IOC locaux** : types `domain` et `sha256`, `valid_until`, `added` + `decay_days` ; deux règles Sigma (domaine malveillant, empreinte malveillante) avec leurs cas de test.
+- `docs/CORRELATION_ENGINE.md`, `docs/RISK_ENGINE.md`, `scripts/check_engine.ps1`.
+
+#### Mise à jour
+- `docker compose build`, `docker compose up -d`, puis `docker compose restart nats` (droits du compte `engine` sur son bucket KV) ; `siem-init` crée le bucket.
+
+#### Limites
+- Instantané limité à 1 Mio, groupes de `siem-notify` non persistés (DEBT-22).
+
 ### Lot 7 — Gestion des incidents
 #### Ajouté
 - **Incidents** dans PostgreSQL (migration `incidents`) : cycle de vie à 8 états (ARCHITECTURE.md §7), transitions contrôlées et versionnées, motif obligatoire pour clore, assignation, horodatages de prise en charge et de clôture.

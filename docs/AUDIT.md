@@ -198,6 +198,7 @@ Gravité : **Critique / Élevée / Moyenne / Faible**, évaluée **dans le modè
 
 - Un redémarrage perd les fenêtres ; un lot renvoyé (NAK) peut être compté deux fois. Les règles ne sont pas rechargées à chaud : modifier une règle impose un redémarrage, donc une perte d'état.
 - **Piste :** NATS KV (déjà dans la stack) pour l'état, rechargement à chaud des règles sur signal. P1-6.
+- **Statut (lot 8, 2026-12-20) :** traité pour la corrélation. Instantané dans NATS KV repris au démarrage, point de reprise par lot (plus de double comptage d'un lot renvoyé), rechargement à chaud des règles en conservant les groupes inchangés ; vérifié sur le lab (redémarrage au milieu d'un bruteforce, `check_engine.ps1`). Reste : groupes de `siem-notify` (DEBT-22).
 
 #### REL-05 — Doublons possibles en entrée du moteur · Faible · [V]
 

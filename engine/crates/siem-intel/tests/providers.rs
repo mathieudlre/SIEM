@@ -218,3 +218,39 @@ async fn alert_and_event_enrichment_with_local_iocs() {
     assert_eq!(alert.threat.enrichments[0].matched.field, "source.ip");
     assert_eq!(alert.threat.enrichments[0].indicator.provider, "local");
 }
+
+/// Lot 8 : domaines (sous-domaines compris) et empreintes SHA-256 annotés ;
+/// indicateur expiré ignoré.
+#[tokio::test]
+async fn domains_hashes_and_expired_indicators() {
+    let h = "c".repeat(64);
+    let local = LocalIocs::from_yaml(&format!(
+        "indicators:\n  - value: c2.example\n    type: domain\n  - value: {h}\n    type: sha256\n  - value: 203.0.113.9\n    valid_until: 2020-01-01\n"
+    ))
+    .unwrap();
+    let ti = ThreatIntel::new(
+        local,
+        vec![],
+        Duration::from_secs(60),
+        Duration::from_secs(60),
+    );
+    let mut dns = json!({"dns": {"question": {"name": "beacon.c2.example"}}, "source": {"ip": "203.0.113.9"}});
+    assert!(ti.annotate_event(&mut dns));
+    assert_eq!(
+        dns["siem"]["intel"]["matched_fields"],
+        json!(["dns.question.name"])
+    );
+    assert_eq!(
+        dns["siem"]["intel"]["indicators"][0]["domain"],
+        "beacon.c2.example"
+    );
+    let mut file = json!({"file": {"hash": {"sha256": h.to_uppercase()}}});
+    assert!(ti.annotate_event(&mut file));
+    assert_eq!(
+        file["siem"]["intel"]["matched_fields"],
+        json!(["file.hash.sha256"])
+    );
+    // IP expirée seule : aucune annotation
+    let mut old = json!({"source": {"ip": "203.0.113.9"}});
+    assert!(!ti.annotate_event(&mut old));
+}

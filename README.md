@@ -30,6 +30,7 @@ La suite est organisée en **lots** (audit, architecture cible et roadmap dans [
 | 6a | Plan de contrôle : PostgreSQL, service `siem-api` (triage des alertes, verdicts, assignation, recherche bornée, contrat OpenAPI), journal d'audit en base en ajout seul, interface sans script en ligne | ✅ |
 | 6b | Décisions SOAR via `siem-api` (API du SOAR fermée à tout autre client par TLS mutuel, page :9102 retirée), journal d'audit unique en base, sauvegarde `pg_dump` quotidienne testée, resynchronisation du statut dans OpenSearch | ✅ |
 | 7 | Gestion des incidents : cycle de vie à 8 états, regroupement automatique des alertes (même source ou même hôte, alertes de contexte), timeline, tâches, preuves hachées en ajout seul, rapport Markdown, MTTA et MTTR | ✅ |
+| 8 | Moteur : état de corrélation persistant (NATS KV) et point de reprise par lot, rechargement à chaud des règles, budget de temps pour la TI externe, risque cumulé par entité (RBA), IOC locaux avec expiration et décroissance (IP, domaines, SHA-256) | ✅ |
 
 ## Architecture
 
@@ -713,7 +714,7 @@ curl.exe --cacert lab-ca.crt -u admin https://localhost:9200/_cluster/health
 ### Limites connues
 
 - **Syslog du lab → Vector reste en clair** (TCP et UDP 5140, réseau du lab) : nginx n'émet qu'en UDP. L'attaquant du lab peut lire ces logs et en injecter de faux (DEBT-11).
-- **L'état des corrélations et des regroupements de notifications est en mémoire.** Un redémarrage du moteur oublie les fenêtres en cours. On pourrait le conserver dans NATS JetStream KV.
+- **L'état des corrélations est persisté dans NATS KV** (lot 8) : un redémarrage du moteur reprend les fenêtres en cours. Les regroupements de notifications de `siem-notify` restent en mémoire. Détails : [docs/CORRELATION_ENGINE.md](docs/CORRELATION_ENGINE.md), [docs/RISK_ENGINE.md](docs/RISK_ENGINE.md).
 - **Le compte OpenSearch `admin`** reste utilisé par les scripts d'administration ; les analystes ont des comptes nominatifs (`soc_analyst`, `soc_engineer`). Les comptes sont locaux : un annuaire (OIDC, LDAP) viendra en option (ADR-0006).
 - **Journal d'audit** : il fait foi dans PostgreSQL (ajout seul garanti par la base). L'ancien index `siem-audit` (lots 4 à 6a) est figé ; sa tête de chaîne n'est pas encore exportée vers un stockage séparé (DEBT-15).
 - **Le lab tourne sur une seule machine** : pas de réplique OpenSearch, pas de haute disponibilité. Les snapshots sont sur le même disque : pour se protéger d'une panne de disque, copier le volume ailleurs (voir docs/DEPLOYMENT.md).
