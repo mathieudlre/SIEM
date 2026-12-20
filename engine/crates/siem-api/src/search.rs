@@ -140,6 +140,25 @@ impl OpenSearch {
         }))
     }
 
+    /// Événement par identifiant (7 derniers jours, preuve d'incident) : (index, _source)
+    pub async fn event_by_id(&self, id: &str) -> Result<Option<(String, Value)>> {
+        let v = self
+            .post(
+                "/siem-events-*/_search?ignore_unavailable=true&allow_no_indices=true",
+                &json!({"size": 1, "query": {"bool": {"filter": [
+                    {"ids": {"values": [id]}},
+                    {"range": {"@timestamp": {"gte": "now-7d"}}}
+                ]}}}),
+            )
+            .await?;
+        Ok(v["hits"]["hits"].get(0).map(|h| {
+            (
+                h["_index"].as_str().unwrap_or_default().to_owned(),
+                h["_source"].clone(),
+            )
+        }))
+    }
+
     /// Document complet d'une alerte
     pub async fn alert(&self, st: &AlertState) -> Result<Option<Value>> {
         let v = self

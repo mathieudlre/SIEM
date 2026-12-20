@@ -1,6 +1,6 @@
 # Roadmap
 
-> **Statut :** validée le 2026-12-14 (décisions D1 à D6 acceptées). Lots 0 à 6 : réalisés (le lot 6 a été livré en deux parties : 6a, plan de contrôle et triage des alertes ; 6b, bascule des décisions SOAR et sauvegarde PostgreSQL) (voir [CHANGELOG.md](../CHANGELOG.md)).
+> **Statut :** validée le 2026-12-14 (décisions D1 à D6 acceptées). Lots 0 à 7 : réalisés (le lot 6 a été livré en deux parties : 6a, plan de contrôle et triage des alertes ; 6b, bascule des décisions SOAR et sauvegarde PostgreSQL) (voir [CHANGELOG.md](../CHANGELOG.md)).
 > Entrées : [AUDIT.md](AUDIT.md), [FEATURE_MATRIX.md](FEATURE_MATRIX.md), [ARCHITECTURE.md](ARCHITECTURE.md), [THREAT_MODEL.md](THREAT_MODEL.md), [ADR](adr/README.md).
 > Les durées sont des **estimations** pour une personne, pas des engagements.
 
@@ -109,6 +109,7 @@ Chaque lot se termine par : tests exécutés et verts, documentation à jour, en
 - **Validation :** tests d'intégration sur base éphémère en CI ; test de concurrence ; contrat OpenAPI ; `check_phase6.ps1` via `siem-api`.
 
 ### Lot 7 — Gestion des incidents
+- **Réalisé (2026-12-20)** : voir [INCIDENT_MANAGEMENT.md](INCIDENT_MANAGEMENT.md). Écart : le regroupement distingue le niveau qui **ouvre** un incident et celui qui le **rejoint** (alertes de contexte), constaté nécessaire sur le scénario bruteforce (alerte « bruteforce » en `medium`).
 - **Livrables :** incidents, rattachement d'alertes (manuel et règles de regroupement), timeline, commentaires, tâches, preuves hachées, rapport Markdown ; MTTR calculable ; `docs/INCIDENT_MANAGEMENT.md`.
 - **Validation :** scénario bruteforce → un incident regroupant ses alertes ; transitions interdites refusées.
 

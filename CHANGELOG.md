@@ -5,6 +5,22 @@ Les phases 0 à 7 ont été reconstituées à partir de l'historique Git.
 
 ## [Non publié]
 
+### Lot 7 — Gestion des incidents
+#### Ajouté
+- **Incidents** dans PostgreSQL (migration `incidents`) : cycle de vie à 8 états (ARCHITECTURE.md §7), transitions contrôlées et versionnées, motif obligatoire pour clore, assignation, horodatages de prise en charge et de clôture.
+- **Regroupement automatique** (`config/incidents/grouping.yml`) : même IP source ou même hôte dans une fenêtre ; `min_level` pour ouvrir, `include_min_level` pour les alertes de contexte, reprises à la création ; idempotent et sérialisé par clé.
+- **Timeline, commentaires, tâches, preuves** (fichier de 1 Mio ou événement OpenSearch figé, SHA-256 calculé par siem-api) ; timeline et preuves en ajout seul (déclencheurs) ; téléchargement en pièce jointe uniquement.
+- **Rapport Markdown** (`/api/incidents/{id}/report`) avec échappement des champs issus des journaux ; **MTTA et MTTR** (`/api/incidents/metrics`).
+- Section « Incidents » dans l'interface ; bouton « Créer un incident » sur une alerte ; actions SOAR liées affichées.
+- 14 opérations OpenAPI de plus (contrat vérifié) ; tests sur base (regroupement, contexte, cycle de vie, ajout seul, audit, HTTP) ; `scripts/check_incidents.ps1` (bruteforce hydra réel).
+- `docs/INCIDENT_MANAGEMENT.md`.
+
+#### Mise à jour
+- `docker compose build`, `docker compose up -d` : `siem-api-migrate` crée les tables ; `config/incidents` est monté dans `siem-api`.
+
+#### Limites
+- Preuves stockées en base (DEBT-21) ; actions SOAR reliées par leurs alertes seulement.
+
 ### Lot 6b — Décisions SOAR via siem-api, sauvegarde PostgreSQL
 #### Ajouté
 - **Décisions de réponse dans siem-api** : routes `/api/actions` (lecture dès `viewer`, décision dès `responder`), section « Actions de réponse » dans la page de triage ; la demande est inscrite au journal en base **avant** l'appel au SOAR (503 sinon), puis le résultat. `siemctl soar` vise désormais siem-api (:9104, `SIEM_API_URL`).

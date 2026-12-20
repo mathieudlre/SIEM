@@ -29,6 +29,7 @@ La suite est organisée en **lots** (audit, architecture cible et roadmap dans [
 | 5 | Qualité d'ingestion : brut conservé (`event.original`), empreinte d'identité et déduplication (Vector, NATS, OpenSearch), validation stricte dans le moteur et file des invalides (DLQ) | ✅ |
 | 6a | Plan de contrôle : PostgreSQL, service `siem-api` (triage des alertes, verdicts, assignation, recherche bornée, contrat OpenAPI), journal d'audit en base en ajout seul, interface sans script en ligne | ✅ |
 | 6b | Décisions SOAR via `siem-api` (API du SOAR fermée à tout autre client par TLS mutuel, page :9102 retirée), journal d'audit unique en base, sauvegarde `pg_dump` quotidienne testée, resynchronisation du statut dans OpenSearch | ✅ |
+| 7 | Gestion des incidents : cycle de vie à 8 états, regroupement automatique des alertes (même source ou même hôte, alertes de contexte), timeline, tâches, preuves hachées en ajout seul, rapport Markdown, MTTA et MTTR | ✅ |
 
 ## Architecture
 
@@ -592,6 +593,12 @@ Le service `siem-api` (http://localhost:9104) tient l'**état de travail** de ch
 - Recherche bornée dans les événements et les alertes : `GET /api/search` (7 jours et 100 résultats au plus).
 
 Détails, contrat OpenAPI et droits : [docs/API.md](docs/API.md). Vérification de bout en bout : `./scripts/check_api.ps1`.
+
+## Incidents
+
+Les alertes graves sont regroupées **automatiquement** en incidents (même adresse source ou même hôte, sur une fenêtre de 60 min ; règles dans `config/incidents/grouping.yml`). Un bruteforce SSH donne ainsi un incident qui réunit l'alerte « bruteforce » et la « connexion réussie après bruteforce ». Dans la section **Incidents** de http://localhost:9104, un `analyst` fait avancer l'incident (open → triage → investigating → containment → eradication → recovery → post_incident → closed, motif obligatoire pour clore), commente, ajoute des tâches et des preuves (empreinte SHA-256, ajout seul), puis télécharge le rapport Markdown. MTTA et MTTR sont calculés sur les incidents traités.
+
+Détails : [docs/INCIDENT_MANAGEMENT.md](docs/INCIDENT_MANAGEMENT.md). Vérification de bout en bout : `./scripts/check_incidents.ps1`.
 
 ## Sauvegardes et alertes d'exploitation
 

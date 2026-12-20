@@ -496,6 +496,52 @@ pub fn router(state: AppState) -> Router {
         .route("/api/alerts/{id}/assign", post(assign))
         .route("/api/search", get(search))
         .route("/api/audit/verify", get(audit_verify))
+        .route(
+            "/api/incidents",
+            get(crate::incident_web::list).post(crate::incident_web::create),
+        )
+        .route("/api/incidents/metrics", get(crate::incident_web::metrics))
+        .route("/api/incidents/{id}", get(crate::incident_web::show))
+        .route(
+            "/api/incidents/{id}/report",
+            get(crate::incident_web::report),
+        )
+        .route(
+            "/api/incidents/{id}/transition",
+            post(crate::incident_web::transition),
+        )
+        .route(
+            "/api/incidents/{id}/assign",
+            post(crate::incident_web::assign),
+        )
+        .route(
+            "/api/incidents/{id}/alerts",
+            post(crate::incident_web::attach),
+        )
+        .route(
+            "/api/incidents/{id}/alerts/{alert_id}/detach",
+            post(crate::incident_web::detach),
+        )
+        .route(
+            "/api/incidents/{id}/comments",
+            post(crate::incident_web::comment),
+        )
+        .route(
+            "/api/incidents/{id}/tasks",
+            post(crate::incident_web::add_task),
+        )
+        .route(
+            "/api/incidents/{id}/tasks/{task_id}/done",
+            post(crate::incident_web::task_done),
+        )
+        .route(
+            "/api/incidents/{id}/evidence",
+            post(crate::incident_web::add_evidence),
+        )
+        .route(
+            "/api/incidents/{id}/evidence/{evidence_id}",
+            get(crate::incident_web::get_evidence),
+        )
         .route("/api/actions", get(crate::soar::list))
         .route("/api/actions/{id}", get(crate::soar::show))
         .route("/api/actions/{id}/{verb}", post(crate::soar::decide))
@@ -596,7 +642,10 @@ mod tests {
             for method in ops.as_object().unwrap().keys() {
                 let mut uri = path
                     .replace("{id}", "6f1c7c3e-0000-5000-8000-000000000009")
-                    .replace("{verb}", "approve");
+                    .replace("{verb}", "approve")
+                    .replace("{alert_id}", "6f1c7c3e-0000-5000-8000-000000000010")
+                    .replace("{task_id}", "6f1c7c3e-0000-5000-8000-000000000011")
+                    .replace("{evidence_id}", "6f1c7c3e-0000-5000-8000-000000000012");
                 // paramètres obligatoires : sinon la requête est refusée (400) avant
                 // même le contrôle d'identité
                 if path == "/api/search" {
@@ -611,7 +660,7 @@ mod tests {
                 checked += 1;
             }
         }
-        assert!(checked >= 10, "{checked} opérations");
+        assert!(checked >= 24, "{checked} opérations");
         let (s, _, _) = send(&st, req("GET", "/api/inexistant", None, None)).await;
         assert_eq!(s, StatusCode::NOT_FOUND);
     }
@@ -901,6 +950,145 @@ mod tests {
         assert_eq!(docs.len(), 1);
         assert_eq!(docs[0]["actor"], "siem-soar");
         assert_eq!(docs[0]["actor_type"], "service");
+        db.drop().await;
+    }
+
+    /// Incidents par l'API : rôles, preuve rendue en pièce jointe avec son
+    /// empreinte, rapport Markdown, transition interdite refusée.
+    #[tokio::test]
+    async fn incidents_end_to_end_over_http() {
+        let Some(db) = TestDb::new().await else {
+            return;
+        };
+        let (gate, t) = gate();
+        let st = AppState {
+            db: db.pool.clone(),
+            gate,
+            os: os(),
+            soar: soar_client(),
+        };
+        let a = alert("6f1c7c3e-0000-5000-8000-000000000301");
+        db::insert_alert(&db.pool, &a).await.unwrap();
+        let body =
+            json!({"title": "Bruteforce <SSH>", "severity": "high", "alert_ids": [a.event.id]});
+        // viewer : lecture seulement
+        let (s, _, _) = send(
+            &st,
+            req(
+                "POST",
+                "/api/incidents",
+                Some(&t["victor"]),
+                Some(body.clone()),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        let (s, _, inc) = send(
+            &st,
+            req("POST", "/api/incidents", Some(&t["ana"]), Some(body)),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{inc}");
+        let id = inc["id"].as_str().unwrap().to_owned();
+        // transition interdite : 422
+        let (s, _, _) = send(
+            &st,
+            req(
+                "POST",
+                &format!("/api/incidents/{id}/transition"),
+                Some(&t["ana"]),
+                Some(json!({"to": "eradication", "version": 1})),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+        // preuve : fichier de 3 octets
+        let (s, _, ev) = send(
+            &st,
+            req(
+                "POST",
+                &format!("/api/incidents/{id}/evidence"),
+                Some(&t["ana"]),
+                Some(json!({"kind": "file", "name": "../notes <1>.txt", "content_base64": "YWJj"})),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{ev}");
+        assert_eq!(
+            ev["sha256"],
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let resp = router(st.clone())
+            .oneshot({
+                let mut r = req(
+                    "GET",
+                    &format!(
+                        "/api/incidents/{id}/evidence/{}",
+                        ev["id"].as_str().unwrap()
+                    ),
+                    Some(&t["victor"]),
+                    None,
+                );
+                r.extensions_mut().insert(ConnectInfo::<SocketAddr>(
+                    "127.0.0.1:40000".parse().unwrap(),
+                ));
+                r
+            })
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let h = resp.headers();
+        assert_eq!(h["content-type"], "application/octet-stream");
+        assert_eq!(
+            h["content-disposition"],
+            "attachment; filename=\"_notes__1_.txt\""
+        );
+        assert_eq!(h["x-evidence-sha256"], ev["sha256"].as_str().unwrap());
+        // rapport : Markdown en pièce jointe, titre échappé
+        let resp = router(st.clone())
+            .oneshot({
+                let mut r = req(
+                    "GET",
+                    &format!("/api/incidents/{id}/report"),
+                    Some(&t["victor"]),
+                    None,
+                );
+                r.extensions_mut().insert(ConnectInfo::<SocketAddr>(
+                    "127.0.0.1:40000".parse().unwrap(),
+                ));
+                r
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.headers()["content-type"],
+            "text/markdown; charset=utf-8"
+        );
+        let md = String::from_utf8(
+            resp.into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(md.contains("Bruteforce \\<SSH\\>"), "{md}");
+        assert!(md.contains("## Alertes rattachées (1)"));
+        // détail : alertes, timeline, preuves (sans contenu)
+        let (s, _, d) = send(
+            &st,
+            req(
+                "GET",
+                &format!("/api/incidents/{id}"),
+                Some(&t["victor"]),
+                None,
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(d["alerts"].as_array().unwrap().len(), 1);
+        assert!(d["evidence"][0].get("content").is_none());
         db.drop().await;
     }
 }

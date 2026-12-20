@@ -16,6 +16,34 @@
 <table><thead><tr><th>Date</th><th>Niveau</th><th>Risque</th><th>Règle</th><th>Hôte / source</th><th>Statut</th><th>Assignée à</th><th>Actions</th></tr></thead>
 <tbody id="rows"></tbody></table>
 <section id="detail" hidden><h2>Détail</h2><pre id="doc"></pre></section>
+<h2>Incidents</h2>
+<nav>
+  <label for="istatus">Statut</label>
+  <select id="istatus">
+    <option value="">tous</option><option value="open">ouverts</option><option value="triage">triage</option>
+    <option value="investigating">investigation</option><option value="containment">confinement</option>
+    <option value="eradication">éradication</option><option value="recovery">rétablissement</option>
+    <option value="post_incident">post-incident</option><option value="closed">clos</option>
+  </select>
+  <span id="imetrics" class="note"></span>
+</nav>
+<table><thead><tr><th>Ouvert</th><th>Sévérité</th><th>Titre</th><th>Alertes</th><th>Statut</th><th>Assigné à</th><th></th></tr></thead>
+<tbody id="incidents"></tbody></table>
+<section id="incident" hidden>
+  <h2 id="ititle"></h2>
+  <p id="iinfo" class="note"></p>
+  <div id="iactions"></div>
+  <h3>Alertes rattachées</h3><ul id="ialerts"></ul>
+  <h3>Actions de réponse liées</h3><ul id="isoar"></ul>
+  <h3>Tâches</h3><ul id="itasks"></ul>
+  <div id="iwork">
+    <input id="itask" maxlength="200" placeholder="Nouvelle tâche"> <button id="iaddtask" type="button">Ajouter la tâche</button><br>
+    <textarea id="icomment" maxlength="4000" rows="2" cols="60" placeholder="Commentaire"></textarea> <button id="iaddcomment" type="button">Commenter</button><br>
+    <input id="ifile" type="file"> <button id="iaddfile" type="button">Ajouter la preuve (1 Mio)</button>
+  </div>
+  <h3>Preuves</h3><ul id="ievidence"></ul>
+  <h3>Chronologie</h3><ul id="itimeline"></ul>
+</section>
 <h2>Actions de réponse (SOAR)</h2>
 <p class="note">Chaque décision est signée par votre compte et inscrite au journal d'audit. Une action sensible (isolement) exige deux personnes distinctes.</p>
 <table><thead><tr><th>Créée</th><th>Statut</th><th>Mode</th><th>Action</th><th>Cible</th><th>Playbook / alerte</th><th>Décision</th></tr></thead>
