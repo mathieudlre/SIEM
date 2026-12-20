@@ -40,3 +40,10 @@ Réalisé : [AI_ENGINE.md](../AI_ENGINE.md). Écarts à la décision, assumés :
 - **Sortie = événement, pas alerte** : `siem-ai` publie sur `events.ueba` (seul sujet autorisé) et la règle Sigma `ueba_behavior_anomaly` crée l'alerte `low`. L'IA ne peut donc pas forger d'alerte, et la décision reste versionnée et testée comme toute règle.
 - **ECOD par défaut** : sur le jeu synthétique, Isolation Forest est nettement moins bon (rappel 29,2 % contre 75,0 %) ; il reste disponible.
 - **Pas de comparaison au groupe de pairs** (DEBT-24) ; UEBA limitée aux authentifications par compte (DEBT-25).
+
+### Lot 12a — Assistant SOC (2026-12-20)
+Réalisé : [AI_ENGINE.md](../AI_ENGINE.md) §8 à §13. Écarts et précisions :
+- **Pas d'appel d'outils par le modèle** : plutôt que des outils en lecture seule *choisis par le modèle*, `siem-api` construit le contexte avec des requêtes fixes **avant** l'appel. Le modèle n'a donc aucun moyen d'étendre ses lectures ; c'est plus strict que la décision.
+- **Vérification en deux temps** : schéma borné imposé à la génération (Ollama), puis contrôle des citations et ancrage des adresses et empreintes dans `siem-ai`. Une réponse invalide est **rejetée** (et tracée) plutôt que marquée « non vérifiée » ; seul un fait non ancré est retiré en gardant le reste.
+- **Modèle** : `qwen3:4b` (Apache 2.0) via Ollama 0.40.25, épinglé par empreinte d'image ; le modèle est téléchargé une fois hors du réseau interne (`scripts/pull_model.ps1`).
+- Reportés au **lot 12b** : recherche en langage naturel, fournisseur distant avec pseudonymisation, priorisation assistée.
