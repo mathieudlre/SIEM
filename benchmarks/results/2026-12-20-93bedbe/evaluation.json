@@ -1,0 +1,214 @@
+{
+  "seed": 42,
+  "benign_events": 5000,
+  "benign_alerts": 0,
+  "benign_alerts_per_1000": 0.0,
+  "benign_alerts_by_rule": {},
+  "detection_cases": 69,
+  "correlation_scenarios": 15,
+  "rules": {
+    "07f5542d-0824-48a7-aeae-2cf53cb0c4cf": {
+      "title": "Scanner de vulnérabilités web (User-Agent caractéristique)",
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "13045359-d60b-496b-878e-67b26dcf90b0": {
+      "title": "Authentification réussie (toutes sources)",
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "1339f97e-c78f-4dc3-a3c4-dc7795912826": {
+      "title": "Connexion réussie après un bruteforce (compte probablement compromis)",
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "16a133d2-dbfa-4fbf-bed4-6822d1da1862": {
+      "title": "Bruteforce d'authentification (échecs répétés depuis une même source)",
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "179263d3-1e0e-42fd-8b00-b1e5fbe5a7dc": {
+      "title": "Scan de ports (nombreux ports distincts refusés pour une même source)",
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "1e481e1b-8c3b-4035-ac92-c6124edb1960": {
+      "title": "Désactivation ou suppression de la journalisation AWS CloudTrail",
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "2e8a4c1d-9b6f-4a3e-b7d5-0c1f2a3b4c5d": {
+      "title": "Fichier ou processus dont l'empreinte est malveillante connue",
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "3b9f6c20-8e1d-4a57-b2f4-91d0c7a6e5b8": {
+      "title": "Pic d'échecs d'authentification sur un compte",
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "4c2a8e61-0f3b-4d97-8a1e-5b6c7d8e9f01": {
+      "title": "Démarrage de processus (toutes sources)",
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "5a7c9e1b-3d2f-4b6a-8c0e-1f2a3b4c5d6e": {
+      "title": "Pic d'échecs SSH sur un serveur",
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "5c9385ea-b88d-4260-afdd-2afdec343b00": {
+      "title": "Téléchargement exécuté directement par un shell",
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "5d968166-47d4-41d5-95fa-d512d50a3377": {
+      "title": "Connexion refusée par le firewall",
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "619aa7d2-1ed9-4e1a-be2a-b921f0b260cc": {
+      "title": "Échec d'authentification SSH",
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "7d3e1a92-5b4c-4f0e-9a8d-2c6b1e0f4a31": {
+      "title": "Connexion d'un compte depuis une adresse jamais vue",
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "80cf12ac-0f4c-4610-87cf-c11ada5921b7": {
+      "title": "Connexion réussie depuis une adresse IP malveillante connue",
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "83ed8759-ba39-4722-906b-866a4d4055bc": {
+      "title": "Scan réseau détecté par l'IDS",
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "9060082f-6da6-4a74-bc7e-3bb0159414c7": {
+      "title": "Lecture du fichier des empreintes de mots de passe",
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "9c3f6b2e-4d1a-4f7b-8e2c-6a5d1b0f3e71": {
+      "title": "Résolution ou accès à un domaine malveillant connu",
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "9e1c4b7a-2d60-4f8e-a3b5-6c7d8e9f0a12": {
+      "title": "Exécutable jamais lancé sur cet hôte",
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "a83a0cc5-67ad-44b7-951d-be1dc47eef7d": {
+      "title": "Création d'un compte utilisateur Windows / Active Directory",
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "af77814d-d2b8-447a-a0e5-864ab4050b9f": {
+      "title": "Échec d'authentification (toutes sources)",
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "bd6d8f0e-bfed-401a-a671-6f3e4def0ed4": {
+      "title": "Règle de boîte aux lettres transférant le courrier (Microsoft 365)",
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "cc4fcb0f-5d65-4937-a3b6-f492eb2141f8": {
+      "title": "Connexion sortante vers une adresse IP malveillante connue",
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "d9bda2c7-65d6-450d-bc1e-fa51f534e1cd": {
+      "title": "PowerShell lancé avec une commande encodée en Base64",
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    },
+    "fe4d9e4c-c563-451c-82fe-4bd8032cb996": {
+      "title": "Vidage de la mémoire de LSASS via comsvcs.dll MiniDump",
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0
+    }
+  },
+  "precision": 1.0,
+  "recall": 1.0,
+  "detector_events_per_second": 86799.58808387478
+}
