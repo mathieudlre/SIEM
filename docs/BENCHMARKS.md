@@ -1,4 +1,4 @@
-| 2026-12-20 | f1f3e8f | non cherché ; 400 év./s tenus sans perte ni retard (débit moteur 324 év./s, préchauffage et vidage compris) | 0,086 s (50 év./s) ; 0,096 s (200) ; 0,173 s (400) | 0 % (3 018 ; 12 018 ; 24 018 événements) | 39,6 % (55 faux positifs de « Échec d'authentification SSH » sur 5 000 événements bénins) ; 100 % pour 19 règles sur 20 | 100 % (65 cas, 7 scénarios ; 9 rafales sur 9 en charge réelle) | Un passage par palier (60 s). Ryzen 9 7940HS, VM Docker 16 processeurs / 15 Go, SSD. Détecteur seul : 121 568 év./s sur un cœur. Rapport : [benchmarks/results/2026-12-20-f1f3e8f/REPORT.md](../benchmarks/results/2026-12-20-f1f3e8f/REPORT.md) |# Protocole de mesure des performances et de la qualité de détection
+# Protocole de mesure des performances et de la qualité de détection
 
 > **Statut :** protocole de phase 2, outillé au lot 9 ; **premiers résultats mesurés le 2026-12-20** (§7).
 > Règle absolue : un chiffre n'entre dans ce document que s'il sort d'une exécution réelle du protocole, avec la date, le commit et l'environnement. Une estimation est toujours marquée « estimation ».
@@ -93,7 +93,7 @@ benchmarks/results/<AAAA-MM-JJ>-<commit>/
 
 | Date | Commit | EPS soutenu | Latence détection p95 | Perte | Précision | Rappel | Notes |
 |---|---|---|---|---|---|---|---|
-| — | — | *non mesuré* | *non mesuré* | *non mesuré* | *non mesuré* | *non mesuré* | Protocole défini en phase 2 ; outillage au lot 9 |
+| 2026-12-20 | f1f3e8f | non cherché ; 400 év./s tenus sans perte ni retard (débit moteur 324 év./s, préchauffage et vidage compris) | 0,086 s (50 év./s) ; 0,096 s (200) ; 0,173 s (400) | 0 % (3 018 ; 12 018 ; 24 018 événements) | 39,6 % (55 faux positifs de « Échec d'authentification SSH » sur 5 000 événements bénins) ; 100 % pour 19 règles sur 20 | 100 % (65 cas, 7 scénarios ; 9 rafales sur 9 en charge réelle) | Un passage par palier (60 s). Ryzen 9 7940HS, VM Docker 16 processeurs / 15 Go, SSD. Détecteur seul : 121 568 év./s sur un cœur. Rapport : [benchmarks/results/2026-12-20-f1f3e8f/REPORT.md](../benchmarks/results/2026-12-20-f1f3e8f/REPORT.md) |# Protocole de mesure des performances et de la qualité de détection
 
 ### Lecture des premiers résultats (2026-12-20)
 
