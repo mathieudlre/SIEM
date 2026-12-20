@@ -84,6 +84,10 @@ Table `audit_log` : même modèle et même chaînage SHA-256 que l'index `siem-a
 
 Depuis le lot 6b, c'est le **seul** journal en service : décisions des analystes (demande, puis résultat) et faits de service du SOAR, reçus sur l'écoute interne. L'index `siem-audit` (lots 4 à 6a) est figé, toujours vérifiable par `siemctl audit verify`.
 
+## 5 ter. Incidents (lot 7)
+
+Routes `/api/incidents...` (lecture dès `viewer`, travail dès `analyst`) : liste, création, détail, transition, assignation, rattachement et détachement d'alertes, commentaires, tâches, preuves, rapport Markdown et indicateurs. Règles, regroupement automatique et chaîne de conservation : [INCIDENT_MANAGEMENT.md](INCIDENT_MANAGEMENT.md).
+
 ## 5 bis. Actions de réponse (lot 6b)
 
 `siem-api` relaie les décisions vers l'API interne de `siem-soar` (`https://siem-soar:9102/v1/actions...`), en TLS mutuel avec son certificat `siem-api`. Le SOAR refuse toute autre identité pendant la poignée de main.

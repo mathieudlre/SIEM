@@ -7,7 +7,11 @@
 //! Le service tourne avec un compte PostgreSQL SANS droit de modifier le schéma ;
 //! seul le conteneur de migration utilise le compte propriétaire des tables.
 
+#[macro_use]
 mod db;
+mod incident;
+mod incident_db;
+mod incident_web;
 mod ingest;
 mod internal;
 mod search;
@@ -22,7 +26,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 fn env_or(name: &str, default: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| default.to_owned())
@@ -121,7 +125,16 @@ async fn main() -> Result<()> {
         .await
         .context("connexion à NATS")?;
     let consumer = ingest::consumer(&async_nats::jetstream::new(client)).await?;
-    tokio::spawn(ingest::run(consumer, pool.clone()));
+    // Regroupement automatique en incidents (lot 7) : règles relues au démarrage
+    let rules_file = env_or("INCIDENT_RULES_FILE", "/etc/siem/incidents/grouping.yml");
+    let rules = match std::fs::read_to_string(&rules_file) {
+        Ok(y) => incident::parse_rules(&y).context("règles de regroupement")?,
+        Err(e) => {
+            warn!("{rules_file} illisible ({e}) : pas de regroupement automatique");
+            vec![]
+        }
+    };
+    tokio::spawn(ingest::run(consumer, pool.clone(), Arc::new(rules)));
 
     // Recopies du statut en échec : reprises chaque minute (lot 6b)
     tokio::spawn(web::resync(

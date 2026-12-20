@@ -31,7 +31,11 @@ pub async fn consumer(js: &jetstream::Context) -> Result<PullConsumer> {
         .context("consommateur siem-api")
 }
 
-pub async fn run(consumer: PullConsumer, pool: PgPool) {
+pub async fn run(
+    consumer: PullConsumer,
+    pool: PgPool,
+    rules: std::sync::Arc<Vec<crate::incident::GroupingRule>>,
+) {
     loop {
         let batch = consumer
             .fetch()
@@ -57,6 +61,7 @@ pub async fn run(consumer: PullConsumer, pool: PgPool) {
                     if new {
                         counter!("siem_api_alerts_ingested_total").increment(1);
                         info!(alert = %alert.event.id, rule = %alert.rule.name, "alerte enregistrée");
+                        group(&pool, &rules, &alert).await;
                     }
                     let _ = msg.ack().await;
                 }
@@ -68,6 +73,32 @@ pub async fn run(consumer: PullConsumer, pool: PgPool) {
                         .await;
                 }
             }
+        }
+    }
+}
+
+/// Regroupement automatique en incident (lot 7). Un échec n'empêche pas
+/// l'enregistrement de l'alerte : elle reste dans la file de triage.
+async fn group(pool: &PgPool, rules: &[crate::incident::GroupingRule], alert: &Alert) {
+    if rules.is_empty() {
+        return;
+    }
+    let Ok(id) = uuid::Uuid::parse_str(&alert.event.id) else {
+        return;
+    };
+    let state = match crate::db::get_alert(pool, id).await {
+        Ok(Some(s)) => s,
+        _ => return,
+    };
+    match crate::incident_db::auto_group(pool, rules, &state).await {
+        Ok(Some(incident)) => {
+            counter!("siem_api_alerts_grouped_total").increment(1);
+            info!(alert = %id, %incident, "alerte rattachée à un incident");
+        }
+        Ok(None) => {}
+        Err(e) => {
+            counter!("siem_api_grouping_errors_total").increment(1);
+            warn!(alert = %id, "regroupement en incident : {e:?}");
         }
     }
 }

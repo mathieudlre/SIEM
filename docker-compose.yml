@@ -583,6 +583,7 @@ services:
       - SOAR_URL=https://siem-soar:9102
       - INTERNAL_ADDR=0.0.0.0:9106
       - INTERNAL_CLIENT=siem-soar
+      - INCIDENT_RULES_FILE=/etc/siem/incidents/grouping.yml   # regroupement en incidents (lot 7)
       - API_ADDR=0.0.0.0:9104
       - METRICS_ADDR=0.0.0.0:9105
       - RUST_LOG=info
@@ -592,6 +593,7 @@ services:
       - nats_api_password
       - siem_users
     volumes:
+      - ./config/incidents:/etc/siem/incidents:ro
       - *lab-ca
       - type: volume                  # client NATS et SOAR, serveur de l'écoute interne
         source: certs

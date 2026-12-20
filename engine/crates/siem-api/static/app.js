@@ -73,9 +73,126 @@ async function load() {
         button(td, 'Légitime', () => act(a, { to: 'closed', verdict: 'benign' }, '/transition'));
       } else { button(td, 'Rouvrir', () => act(a, { to: 'in_progress' }, '/transition')); }
       if (a.assignee !== me.name) { button(td, 'Me l\'assigner', () => act(a, { assignee: me.name }, '/assign')); }
+      button(td, 'Créer un incident', () => createIncident(a));
     }
     rows.appendChild(tr);
   }
+}
+
+
+// --- Incidents (lot 7) ---
+const NEXT = {
+  open: ['triage'], triage: ['investigating', 'closed'], investigating: ['containment'],
+  containment: ['investigating', 'eradication'], eradication: ['recovery'], recovery: ['post_incident'],
+  post_incident: ['closed'], closed: [],
+};
+let current = null;
+
+function li(list, text) { const e = document.createElement('li'); e.textContent = text; list.appendChild(e); return e; }
+
+async function createIncident(a) {
+  try {
+    const inc = await api('/api/incidents', 'POST', { title: a.rule_name + ' — ' + (a.source_ip || a.host_name || ''), severity: ['low', 'medium', 'high', 'critical'].includes(a.level) ? a.level : 'medium', alert_ids: [a.alert_id] });
+    $('msg').textContent = ''; loadIncidents(); showIncident(inc.id);
+  } catch (e) { $('msg').textContent = e.message; }
+}
+
+async function incidentPost(path, body) {
+  try { await api('/api/incidents/' + encodeURIComponent(current.incident.id) + path, 'POST', body); $('msg').textContent = ''; }
+  catch (e) { $('msg').textContent = e.message; }
+  showIncident(current.incident.id); loadIncidents();
+}
+
+async function showIncident(id) {
+  try { current = await api('/api/incidents/' + encodeURIComponent(id)); } catch (e) { $('msg').textContent = e.message; return; }
+  const i = current.incident;
+  $('incident').hidden = false;
+  $('ititle').textContent = i.title;
+  $('iinfo').textContent = 'Sévérité ' + i.severity + ' · statut ' + i.status + ' · assigné à ' + (i.assignee || 'personne') + ' · ouvert le ' + new Date(i.opened_at).toLocaleString() + (i.resolution ? ' · résolution : ' + i.resolution : '');
+  const acts = $('iactions'); acts.replaceChildren();
+  const rep = document.createElement('a'); rep.textContent = 'Rapport (Markdown)'; rep.href = '/api/incidents/' + encodeURIComponent(i.id) + '/report'; acts.appendChild(rep);
+  acts.appendChild(document.createTextNode(' '));
+  if (canTriage()) {
+    for (const to of NEXT[i.status] || []) {
+      button(acts, '→ ' + to, () => {
+        const reason = to === 'closed' ? window.prompt('Motif de clôture (obligatoire)') : null;
+        if (to === 'closed' && !reason) { return; }
+        incidentPost('/transition', { to: to, reason: reason, version: i.version });
+      });
+    }
+    if (i.assignee !== me.name) { button(acts, 'Me l\'assigner', () => incidentPost('/assign', { assignee: me.name, version: i.version })); }
+  }
+  $('iwork').hidden = !canTriage() || i.status === 'closed';
+  const al = $('ialerts'); al.replaceChildren();
+  for (const a of current.alerts) {
+    const e = li(al, new Date(a.alert_ts).toLocaleString() + ' · ' + a.level + ' · ' + a.rule_name + ' · ' + [a.host_name, a.source_ip].filter(Boolean).join(' / ') + ' · ' + a.status + ' ');
+    if (canTriage() && i.status !== 'closed') { button(e, 'Détacher', () => incidentPost('/alerts/' + encodeURIComponent(a.alert_id) + '/detach')); }
+  }
+  const so = $('isoar'); so.replaceChildren();
+  for (const s of current.actions) { li(so, s.status + ' · ' + s.mode + ' · ' + (s.action || {}).type + ' → ' + (s.action || {}).target); }
+  const ta = $('itasks'); ta.replaceChildren();
+  for (const t of current.tasks) {
+    const e = li(ta, (t.status === 'done' ? '✔ ' : '☐ ') + t.title + (t.done_by ? ' (faite par ' + t.done_by + ')' : '') + ' ');
+    if (canTriage() && t.status === 'todo') { button(e, 'Faite', () => incidentPost('/tasks/' + encodeURIComponent(t.id) + '/done')); }
+  }
+  const ev = $('ievidence'); ev.replaceChildren();
+  for (const p of current.evidence) {
+    const e = li(ev, p.kind + ' · ' + p.name + ' · ' + p.size + ' octets · SHA-256 ' + p.sha256 + ' · ' + p.collected_by + ' ');
+    if (p.kind === 'file' || p.kind === 'event') {
+      const d = document.createElement('a'); d.textContent = 'télécharger';
+      d.href = '/api/incidents/' + encodeURIComponent(i.id) + '/evidence/' + encodeURIComponent(p.id); e.appendChild(d);
+    }
+  }
+  const tl = $('itimeline'); tl.replaceChildren();
+  for (const t of current.timeline) {
+    li(tl, new Date(t.at).toLocaleString() + ' · ' + t.actor + ' · ' + t.kind + ' · ' + (t.kind === 'comment' ? t.data.body : JSON.stringify(t.data)));
+  }
+}
+
+async function loadIncidents() {
+  const status = $('istatus').value;
+  let list;
+  try { list = await api('/api/incidents' + (status ? '?status=' + encodeURIComponent(status) : '')); }
+  catch (e) { $('msg').textContent = e.message; return; }
+  const rows = $('incidents'); rows.replaceChildren();
+  for (const i of list) {
+    const tr = document.createElement('tr');
+    cell(tr, new Date(i.opened_at).toLocaleString());
+    cell(tr, i.severity, i.severity);
+    cell(tr, i.title);
+    cell(tr, i.alert_count);
+    cell(tr, i.status);
+    cell(tr, i.assignee || '');
+    button(cell(tr, ''), 'Ouvrir', () => showIncident(i.id));
+    rows.appendChild(tr);
+  }
+  try {
+    const m = await api('/api/incidents/metrics?days=30');
+    const fmt = (s) => s == null ? '—' : (s / 60).toFixed(1) + ' min';
+    $('imetrics').textContent = '30 jours : ' + m.opened + ' ouverts, ' + m.closed + ' clos · MTTA ' + fmt(m.mtta_seconds) + ' · MTTR ' + fmt(m.mttr_seconds);
+  } catch (e) { $('imetrics').textContent = ''; }
+}
+
+function readFileBase64(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(',')[1] || '');
+    r.onerror = () => reject(new Error('lecture du fichier impossible'));
+    r.readAsDataURL(file);
+  });
+}
+
+function wireIncidents() {
+  $('istatus').addEventListener('change', loadIncidents);
+  $('iaddtask').addEventListener('click', () => { const t = $('itask').value.trim(); if (t) { $('itask').value = ''; incidentPost('/tasks', { title: t }); } });
+  $('iaddcomment').addEventListener('click', () => { const c = $('icomment').value.trim(); if (c) { $('icomment').value = ''; incidentPost('/comments', { body: c }); } });
+  $('iaddfile').addEventListener('click', async () => {
+    const f = $('ifile').files[0];
+    if (!f) { return; }
+    if (f.size > 1048576) { $('msg').textContent = 'fichier de plus de 1 Mio'; return; }
+    try { incidentPost('/evidence', { kind: 'file', name: f.name, content_base64: await readFileBase64(f) }); }
+    catch (e) { $('msg').textContent = e.message; }
+  });
 }
 
 // --- Actions de réponse (SOAR), relayées par siem-api ---
@@ -122,6 +239,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   $('reload').addEventListener('click', () => { load(); loadActions(); });
   $('status').addEventListener('change', load);
   try { me = await api('/api/whoami'); $('who').textContent = me.name + ' (' + me.role + ')'; } catch (e) { return; }
-  load(); loadActions();
-  setInterval(() => { load(); loadActions(); }, 15000);
+  wireIncidents();
+  load(); loadActions(); loadIncidents();
+  setInterval(() => { load(); loadActions(); loadIncidents(); }, 15000);
 });

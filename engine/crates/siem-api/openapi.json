@@ -15,11 +15,13 @@
     "parameters": {
       "AlertId": { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
       "ActionId": { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+      "IncidentId": { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
       "Csrf": { "name": "X-SIEM-Request", "in": "header", "required": true, "schema": { "type": "string" } }
     },
     "schemas": {
       "Error": { "type": "object", "required": ["error"], "properties": { "error": { "type": "string" } } },
       "Status": { "type": "string", "enum": ["new", "acknowledged", "in_progress", "closed"] },
+      "IncidentStatus": { "type": "string", "enum": ["open", "triage", "investigating", "containment", "eradication", "recovery", "post_incident", "closed"] },
       "Verdict": { "type": "string", "enum": ["true_positive", "false_positive", "benign"] },
       "AlertState": {
         "type": "object",
@@ -99,6 +101,84 @@
     "/api/audit/verify": {
       "get": { "summary": "Vérifier la chaîne du journal d'audit (PostgreSQL)", "description": "Rôle minimal : admin.",
         "responses": { "200": { "description": "{ records, verified, head, intact, first_break }" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" } } }
+    },
+    "/api/incidents": {
+      "get": { "summary": "Incidents (50 derniers par défaut, 200 au plus)", "description": "Rôle minimal : viewer.",
+        "parameters": [{ "name": "status", "in": "query", "required": false, "schema": { "$ref": "#/components/schemas/IncidentStatus" } }, { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer" } }],
+        "responses": { "200": { "description": "Liste d'incidents" }, "400": { "description": "Statut inconnu" }, "401": { "$ref": "#/components/responses/Unauthorized" } } },
+      "post": { "summary": "Créer un incident, éventuellement avec des alertes", "description": "Rôle minimal : analyst.",
+        "parameters": [{ "$ref": "#/components/parameters/Csrf" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["title", "severity"],
+          "properties": { "title": { "type": "string", "maxLength": 200 }, "description": { "type": "string", "maxLength": 4000 }, "severity": { "type": "string", "enum": ["low", "medium", "high", "critical"] }, "alert_ids": { "type": "array", "items": { "type": "string", "format": "uuid" }, "maxItems": 100 } } } } } },
+        "responses": { "201": { "description": "Incident créé" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "409": { "description": "Alerte déjà rattachée à un autre incident" }, "422": { "description": "Champs invalides" } } }
+    },
+    "/api/incidents/metrics": {
+      "get": { "summary": "Volumes, MTTA et MTTR des incidents ouverts depuis N jours", "description": "Rôle minimal : viewer. MTTA : ouverture → prise en charge ; MTTR : ouverture → clôture (secondes).",
+        "parameters": [{ "name": "days", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "maximum": 365 } }],
+        "responses": { "200": { "description": "{ days, opened, closed, active, mtta_seconds, mttr_seconds, by_severity }" }, "401": { "$ref": "#/components/responses/Unauthorized" } } }
+    },
+    "/api/incidents/{id}": {
+      "get": { "summary": "Incident complet : état, alertes, timeline, tâches, preuves (sans contenu), actions SOAR liées", "description": "Rôle minimal : viewer.",
+        "parameters": [{ "$ref": "#/components/parameters/IncidentId" }],
+        "responses": { "200": { "description": "Incident" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "404": { "description": "Incident inconnu" } } }
+    },
+    "/api/incidents/{id}/report": {
+      "get": { "summary": "Rapport Markdown (pièce jointe) ; champs issus des journaux échappés", "description": "Rôle minimal : viewer.",
+        "parameters": [{ "$ref": "#/components/parameters/IncidentId" }],
+        "responses": { "200": { "description": "text/markdown" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "404": { "description": "Incident inconnu" } } }
+    },
+    "/api/incidents/{id}/transition": {
+      "post": { "summary": "Changer le statut (cycle de vie de ARCHITECTURE.md §7)", "description": "Rôle minimal : analyst. Clore exige reason.",
+        "parameters": [{ "$ref": "#/components/parameters/IncidentId" }, { "$ref": "#/components/parameters/Csrf" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["to", "version"],
+          "properties": { "to": { "$ref": "#/components/schemas/IncidentStatus" }, "reason": { "type": "string", "maxLength": 4000 }, "version": { "type": "integer" } } } } } },
+        "responses": { "200": { "description": "Incident après transition" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "404": { "description": "Incident inconnu" }, "409": { "description": "Version périmée" }, "422": { "description": "Transition interdite ou motif manquant" } } }
+    },
+    "/api/incidents/{id}/assign": {
+      "post": { "summary": "Assigner l'incident (ou retirer l'assignation)", "description": "Rôle minimal : analyst.",
+        "parameters": [{ "$ref": "#/components/parameters/IncidentId" }, { "$ref": "#/components/parameters/Csrf" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["version"], "properties": { "assignee": { "type": ["string", "null"] }, "version": { "type": "integer" } } } } } },
+        "responses": { "200": { "description": "Incident" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "409": { "description": "Version périmée" }, "422": { "description": "Compte inconnu" } } }
+    },
+    "/api/incidents/{id}/alerts": {
+      "post": { "summary": "Rattacher une alerte", "description": "Rôle minimal : analyst. Une alerte appartient à un incident au plus ; incident clos : refusé.",
+        "parameters": [{ "$ref": "#/components/parameters/IncidentId" }, { "$ref": "#/components/parameters/Csrf" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["alert_id"], "properties": { "alert_id": { "type": "string", "format": "uuid" } } } } } },
+        "responses": { "200": { "description": "Incident" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "409": { "description": "Alerte déjà rattachée ailleurs" }, "422": { "description": "Alerte inconnue ou incident clos" } } }
+    },
+    "/api/incidents/{id}/alerts/{alert_id}/detach": {
+      "post": { "summary": "Détacher une alerte rattachée par erreur", "description": "Rôle minimal : analyst. Tracé dans la timeline et l'audit.",
+        "parameters": [{ "$ref": "#/components/parameters/IncidentId" }, { "name": "alert_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }, { "$ref": "#/components/parameters/Csrf" }],
+        "responses": { "200": { "description": "Incident" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "404": { "description": "Alerte non rattachée" } } }
+    },
+    "/api/incidents/{id}/comments": {
+      "post": { "summary": "Commenter (timeline en ajout seul)", "description": "Rôle minimal : analyst.",
+        "parameters": [{ "$ref": "#/components/parameters/IncidentId" }, { "$ref": "#/components/parameters/Csrf" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["body"], "properties": { "body": { "type": "string", "maxLength": 4000 } } } } } },
+        "responses": { "201": { "description": "Commentaire ajouté" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "422": { "description": "Vide ou trop long" } } }
+    },
+    "/api/incidents/{id}/tasks": {
+      "post": { "summary": "Ajouter une tâche", "description": "Rôle minimal : analyst.",
+        "parameters": [{ "$ref": "#/components/parameters/IncidentId" }, { "$ref": "#/components/parameters/Csrf" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["title"], "properties": { "title": { "type": "string", "maxLength": 200 }, "assignee": { "type": ["string", "null"] } } } } } },
+        "responses": { "201": { "description": "{ id }" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "422": { "description": "Titre invalide, compte inconnu ou incident clos" } } }
+    },
+    "/api/incidents/{id}/tasks/{task_id}/done": {
+      "post": { "summary": "Marquer une tâche comme faite", "description": "Rôle minimal : analyst.",
+        "parameters": [{ "$ref": "#/components/parameters/IncidentId" }, { "name": "task_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }, { "$ref": "#/components/parameters/Csrf" }],
+        "responses": { "204": { "description": "Tâche faite" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "409": { "description": "Tâche inconnue ou déjà faite" } } }
+    },
+    "/api/incidents/{id}/evidence": {
+      "post": { "summary": "Ajouter une preuve : fichier (1 Mio, base64) ou événement OpenSearch ; empreinte SHA-256 calculée par siem-api", "description": "Rôle minimal : analyst. Preuves en ajout seul.",
+        "parameters": [{ "$ref": "#/components/parameters/IncidentId" }, { "$ref": "#/components/parameters/Csrf" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["kind", "name"],
+          "properties": { "kind": { "type": "string", "enum": ["file", "event"] }, "name": { "type": "string", "maxLength": 200 }, "description": { "type": "string", "maxLength": 2000 }, "content_base64": { "type": "string" }, "event_id": { "type": "string" } } } } } },
+        "responses": { "201": { "description": "{ id, sha256, size }" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "404": { "description": "Événement introuvable" }, "413": { "description": "Fichier de plus de 1 Mio" }, "422": { "description": "Champs invalides" } } }
+    },
+    "/api/incidents/{id}/evidence/{evidence_id}": {
+      "get": { "summary": "Télécharger une preuve (toujours en pièce jointe, en-tête X-Evidence-SHA256)", "description": "Rôle minimal : viewer.",
+        "parameters": [{ "$ref": "#/components/parameters/IncidentId" }, { "name": "evidence_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": { "200": { "description": "application/octet-stream" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "404": { "description": "Preuve inconnue" } } }
     },
     "/api/actions": {
       "get": { "summary": "Actions de réponse proposées par le SOAR (100 dernières)", "description": "Rôle minimal : viewer. Relayé vers l'API interne de siem-soar (TLS mutuel).",

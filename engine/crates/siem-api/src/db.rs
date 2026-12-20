@@ -67,7 +67,7 @@ macro_rules! columns {
     };
 }
 
-fn row_to_state(r: &sqlx::postgres::PgRow) -> Result<AlertState> {
+pub(crate) fn row_to_state(r: &sqlx::postgres::PgRow) -> Result<AlertState> {
     Ok(AlertState {
         alert_id: r.try_get("alert_id")?,
         os_index: r.try_get("os_index")?,

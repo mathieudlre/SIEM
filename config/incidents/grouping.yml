@@ -1,0 +1,25 @@
+# Regroupement automatique des alertes en incidents (lot 7, siem-api).
+#
+# Pour chaque alerte reçue, la PREMIÈRE règle qui s'applique donne une clé
+# « règle:entité ». L'alerte rejoint l'incident ouvert (non clos) de même clé si
+# sa dernière alerte date de moins de `window_minutes` ; sinon un incident est
+# créé. Les alertes sous `min_level` restent dans la file de triage.
+#
+# min_level : niveau pour OUVRIR un incident ; include_min_level (facultatif) :
+# niveau pour REJOINDRE un incident ouvert (alertes de contexte, reprises aussi
+# à la création de l'incident). key : source_ip | host_name | rule_id
+# Relu au démarrage de siem-api (docker compose restart siem-api).
+rules:
+  - id: same-source-ip
+    description: "Même adresse source : une attaque menée depuis une machine (bruteforce, balayage, C2)"
+    min_level: high
+    # les alertes « medium » de la même source (bruteforce en cours) rejoignent
+    # l'incident, et sont reprises quand il est créé
+    include_min_level: medium
+    key: source_ip
+    window_minutes: 60
+  - id: same-host
+    description: "Même hôte touché, sans adresse source : exécution suspecte, persistance"
+    min_level: high
+    key: host_name
+    window_minutes: 60
