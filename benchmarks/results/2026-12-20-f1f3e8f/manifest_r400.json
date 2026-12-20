@@ -1,0 +1,30 @@
+{
+  "run": "20261220-r400-f1f3e8f",
+  "seed": 42,
+  "rate": 400,
+  "duration_secs": 60,
+  "host_prefix": "BENCH-20261220-r400-f1f3e8f",
+  "started_at": "2026-12-20T03:21:28.835335900Z",
+  "finished_at": "2026-12-20T03:22:27.856105300Z",
+  "sent": 24018,
+  "sent_benign": 24000,
+  "sent_malicious": 18,
+  "bursts": [
+    {
+      "attacker": "192.0.2.212",
+      "first_event": "2026-12-20T03:21:38.850889200Z",
+      "events": 6
+    },
+    {
+      "attacker": "192.0.2.219",
+      "first_event": "2026-12-20T03:21:58.846897400Z",
+      "events": 6
+    },
+    {
+      "attacker": "192.0.2.226",
+      "first_event": "2026-12-20T03:22:18.845585Z",
+      "events": 6
+    }
+  ],
+  "http_errors": 0
+}
