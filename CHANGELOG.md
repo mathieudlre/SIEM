@@ -15,7 +15,7 @@ Les phases 0 à 7 ont été reconstituées à partir de l'historique Git.
 - `docs/DETECTION_ENGINE.md` ; README allégé (détails déplacés dans `docs/DETECTION_ENGINE.md`, `docs/SOAR.md`, `docs/TESTING.md`).
 
 #### Corrigé
-- `event.created` des alertes : heure de détection de l'événement, et non plus du début du lot (la latence mesurée pouvait être négative).
+- `@timestamp` des alertes : heure de détection de chaque événement, et non plus du début du lot (la latence mesurée pouvait être négative) ; le RBA compte en temps des événements (`event.created`).
 
 ### Lot 8 — Moteur à état persistant, RBA, cycle de vie des IOC
 #### Ajouté

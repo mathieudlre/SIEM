@@ -103,10 +103,11 @@ foreach ($rate in $Rates) {
     $m = Get-Content "$out/manifest_r$rate.json" -Raw | ConvertFrom-Json
     $cq = @{ query = @{ prefix = @{ 'host.name' = "BENCH-$run" } } } | ConvertTo-Json -Depth 5 -Compress
     $indexed = (Invoke-SiemOpenSearch POST '/siem-events-*/_count' $cq).Body.count
-    $aq = @{ size = 500; _source = @('@timestamp', 'event.created', 'source.ip'); query = @{ bool = @{ filter = @(
+    $aq = @{ size = 500; _source = @('@timestamp', 'source.ip', 'siem.source_event.event.ingested'); query = @{ bool = @{ filter = @(
         @{ term = @{ 'rule.id' = $bruteforce } }, @{ prefix = @{ 'host.name' = "BENCH-$run" } }) } } } | ConvertTo-Json -Depth 8 -Compress
     $alerts = @((Invoke-SiemOpenSearch POST '/siem-alerts-*/_search' $aq).Body.hits.hits._source)
-    $lat = @($alerts | ForEach-Object { ([DateTimeOffset]::Parse($_.event.created) - [DateTimeOffset]::Parse($_.'@timestamp')).TotalSeconds })
+    # même horloge (VM Docker) : réception par Vector (event.ingested de l'événement déclencheur) -> détection (@timestamp de l'alerte)
+    $lat = @($alerts | Where-Object { $_.siem.source_event.event.ingested } | ForEach-Object { [math]::Round(([DateTimeOffset]::Parse($_.'@timestamp') - [DateTimeOffset]::Parse($_.siem.source_event.event.ingested)).TotalSeconds, 3) })
     $detected = @($alerts.source.ip | Sort-Object -Unique).Count
     $stats = Import-Csv $statsFile
     $res = [ordered]@{
@@ -159,7 +160,7 @@ $r += '## Lecture et limites'
 $r += ''
 $r += "- Un seul passage par palier ($Duration s), et non trois comme le prévoit le protocole complet : ce sont des **premiers résultats**, à répéter avant d'en tirer une tendance."
 $r += '- Le débit du moteur inclut le préchauffage et le vidage ; « débit moteur » proche du palier = le moteur suit la charge. Le palier maximal soutenable n''est pas cherché ici.'
-$r += '- La latence de détection est `event.created` (traitement de l''alerte) moins `@timestamp` (événement déclencheur) ; elle inclut le délai de lot du moteur (1 s) et la file de Vector.'
+$r += '- La latence de détection est mesurée sur la même horloge (VM Docker) : `@timestamp` de l''alerte (heure de détection par le moteur) moins `event.ingested` de l''événement déclencheur (réception par Vector). Elle couvre Vector, NATS et le moteur (lots d''1 s au plus) ; elle n''inclut pas l''envoi depuis l''hôte. L''horloge de l''hôte Windows et celle de la VM diffèrent de quelques dizaines de millisecondes : `@timestamp` ne sert donc pas à cette mesure.'
 $r += '- Jeu synthétique : la précision et le rappel servent à détecter des **régressions**, pas à promettre une performance sur des données réelles.'
 $r -join "`n" | Out-File -Encoding utf8 "$out/REPORT.md"
 Write-Host "Rapport : $out/REPORT.md" -ForegroundColor Green
