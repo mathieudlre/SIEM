@@ -56,6 +56,17 @@ put_sec roles/siem_soar "$(jq -n '{
 user siem-vector     "$OPENSEARCH_VECTOR_PASSWORD"     "Vector : écrit les événements"
 user siem-engine     "$OPENSEARCH_ENGINE_PASSWORD"     "Moteur : écrit les alertes et la santé"
 user siem-soar       "$OPENSEARCH_SOAR_PASSWORD"       "SOAR : journal des actions de réponse"
+# siem-api (lot 6) : lit les alertes et les événements (recherche bornée) et recopie
+# le statut de travail dans les alertes. _update exige aussi le droit « index » dans
+# OpenSearch (le document est réécrit) : siem-api pourrait donc modifier une alerte,
+# mais ni la supprimer ni écrire ailleurs. PostgreSQL reste la référence de l'état.
+put_sec roles/siem_api "$(jq -n '{
+  cluster_permissions: ["cluster_monitor", "indices:data/write/bulk"],
+  index_permissions: [
+    {index_patterns: ["siem-alerts-*", "siem-events-*"], allowed_actions: ["read"]},
+    {index_patterns: ["siem-alerts-*"], allowed_actions: ["indices:data/write/update", "indices:data/write/index", "indices:data/write/bulk*"]}]}')"
+user siem-api        "$OPENSEARCH_API_PASSWORD"        "siem-api : triage des alertes, recherche bornée"
+put_sec rolesmapping/siem_api '{"users": ["siem-api"]}'
 # Serveur Dashboards : OpenSearch accorde des droits spéciaux sur les index système
 # (.kibana...) au compte NOMMÉ dans sa configuration (kibana.server_username,
 # « kibanaserver »), non modifiable par l'API. On garde donc ce nom, mais son mot
@@ -124,6 +135,14 @@ if echo "$res" | grep -q '"acknowledged":true'; then
   log "mapping event.* des index d'événements existants à jour"
 else
   log "AVERTISSEMENT : mapping event.* des index existants non appliqué : $res"
+fi
+# Index d'alertes déjà créés : statut de travail recopié par siem-api (lot 6)
+res="$(jq '{properties: {siem: {properties: {workflow: .template.mappings.properties.siem.properties.workflow}}}}' /templates/siem-alerts.json \
+  | $CURL -X PUT "$OS/siem-alerts-*/_mapping?allow_no_indices=true" --data-binary @-)"
+if echo "$res" | grep -q '"acknowledged":true'; then
+  log "mapping siem.workflow des index d'alertes existants à jour"
+else
+  log "AVERTISSEMENT : mapping siem.workflow des index d'alertes non appliqué : $res"
 fi
 
 # --- 3. Politiques ISM (création, ou mise à jour avec contrôle de version) -----

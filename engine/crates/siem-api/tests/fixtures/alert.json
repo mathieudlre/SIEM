@@ -1,0 +1,192 @@
+{
+    "@timestamp":  "2026-12-19T21:26:29.150675564Z",
+    "message":  "Connexion sortante vers une adresse IP malveillante connue (host=WKS-LAB01.lab.local, src=10.10.0.21)",
+    "event":  {
+                  "id":  "bc869dc8-039b-504a-aed2-dfef4e0f1397",
+                  "kind":  "alert",
+                  "module":  "siem",
+                  "dataset":  "siem.alert",
+                  "severity":  4,
+                  "risk_score":  90.0,
+                  "created":  "2026-12-19T21:26:29Z"
+              },
+    "rule":  {
+                 "id":  "cc4fcb0f-5d65-4937-a3b6-f492eb2141f8",
+                 "name":  "Connexion sortante vers une adresse IP malveillante connue",
+                 "description":  "Une machine interne contacte une adresse connue comme malveillante : serveur\nde commande et contrôle, de téléchargement de charge... Toute source réseau\nconvient (Sysmon 3, firewall, Suricata). L\u0027événement annoté par le moteur\n(siem.intel.matched_fields contient \"destination.ip\") reçoit un logsource\nsupplémentaire category: threat_intel (rules/mappings/logsources.yml), en plus\ndu sien : une règle transverse, indépendante du produit.\n",
+                 "ruleset":  "sigma",
+                 "author":  "SIEM lab",
+                 "reference":  [
+                                   "https://attack.mitre.org/techniques/T1071/"
+                               ]
+             },
+    "threat":  {
+                   "framework":  "MITRE ATT\u0026CK",
+                   "tactic":  {
+                                  "id":  [
+                                             "TA0011"
+                                         ],
+                                  "name":  [
+                                               "Command and Control"
+                                           ],
+                                  "reference":  [
+                                                    "https://attack.mitre.org/tactics/TA0011"
+                                                ]
+                              },
+                   "technique":  {
+                                     "id":  [
+                                                "T1071"
+                                            ],
+                                     "name":  [
+                                                  "Application Layer Protocol"
+                                              ],
+                                     "reference":  [
+                                                       "https://attack.mitre.org/techniques/T1071"
+                                                   ]
+                                 },
+                   "enrichments":  [
+                                       {
+                                           "indicator":  {
+                                                             "ip":  "198.51.100.23",
+                                                             "type":  "ipv4-addr",
+                                                             "provider":  "local",
+                                                             "confidence":  "High",
+                                                             "description":  "Serveur de charges du lab : curl | sh, PowerShell DownloadString (échantillons)"
+                                                         },
+                                           "matched":  {
+                                                           "field":  "destination.ip",
+                                                           "atomic":  "198.51.100.23"
+                                                       }
+                                       }
+                                   ]
+               },
+    "host":  {
+                 "name":  "WKS-LAB01.lab.local",
+                 "os":  {
+                            "type":  "windows"
+                        }
+             },
+    "source":  {
+                   "ip":  "10.10.0.21",
+                   "port":  49733
+               },
+    "destination":  {
+                        "ip":  "198.51.100.23",
+                        "port":  80
+                    },
+    "process":  {
+                    "executable":  "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+                },
+    "tags":  [
+                 "attack.command-and-control",
+                 "attack.t1071"
+             ],
+    "siem":  {
+                 "level":  "high",
+                 "matched_selections":  [
+                                            "selection"
+                                        ],
+                 "risk_factors":  [
+                                      "niveau high : +75",
+                                      "IP malveillante connue (198.51.100.23) : +15"
+                                  ],
+                 "source_event_id":  "35491",
+                 "source_event":  {
+                                      "@timestamp":  "2026-12-19T21:26:29Z",
+                                      "destination":  {
+                                                          "domain":  "-",
+                                                          "ip":  "198.51.100.23",
+                                                          "port":  80
+                                                      },
+                                      "ecs":  {
+                                                  "version":  "8.17.0"
+                                              },
+                                      "event":  {
+                                                    "action":  "network-connection",
+                                                    "category":  [
+                                                                     "network"
+                                                                 ],
+                                                    "code":  "3",
+                                                    "dataset":  "windows.sysmon_operational",
+                                                    "hash":  "96c61a441d220c0655e565440d4bb1cdfc1a653b21b73d4ff7dff5b1c5111608",
+                                                    "ingested":  "2026-12-19T21:26:29.134814292Z",
+                                                    "kind":  "event",
+                                                    "module":  "windows",
+                                                    "original":  "{\"@timestamp\":\"2026-12-19T21:26:29.000Z\",\"Channel\":\"Microsoft-Windows-Sysmon/Operational\",\"DestinationHostname\":\"-\",\"DestinationIp\":\"198.51.100.23\",\"DestinationIsIpv6\":\"false\",\"DestinationPort\":\"80\",\"DestinationPortName\":\"http\",\"EventID\":3,\"Hostname\":\"WKS-LAB01.lab.local\",\"Image\":\"C:\\\\Windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\",\"Initiated\":\"true\",\"Message\":\"Network connection detected (échantillon synthétique du lab)\",\"ProcessId\":\"6012\",\"Protocol\":\"tcp\",\"SourceHostname\":\"WKS-LAB01.lab.local\",\"SourceIp\":\"10.10.0.21\",\"SourceIsIpv6\":\"false\",\"SourceName\":\"Microsoft-Windows-Sysmon\",\"SourcePort\":\"49733\",\"User\":\"LAB\\\\bob\",\"UtcTime\":\"2026-12-14 09:00:01.512\",\"siem_replay\":{\"dataset\":\"powershell_encoded\"}}",
+                                                    "provider":  "Microsoft-Windows-Sysmon",
+                                                    "type":  [
+                                                                 "connection",
+                                                                 "start"
+                                                             ]
+                                                },
+                                      "host":  {
+                                                   "name":  "WKS-LAB01.lab.local",
+                                                   "os":  {
+                                                              "type":  "windows"
+                                                          }
+                                               },
+                                      "message":  "Network connection detected (échantillon synthétique du lab)",
+                                      "network":  {
+                                                      "transport":  "tcp"
+                                                  },
+                                      "process":  {
+                                                      "executable":  "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+                                                  },
+                                      "related":  {
+                                                      "ip":  [
+                                                                 "10.10.0.21",
+                                                                 "198.51.100.23"
+                                                             ]
+                                                  },
+                                      "siem":  {
+                                                   "intel":  {
+                                                                 "indicators":  [
+                                                                                    {
+                                                                                        "confidence":  "High",
+                                                                                        "description":  "Serveur de charges du lab : curl | sh, PowerShell DownloadString (échantillons)",
+                                                                                        "ip":  "198.51.100.23",
+                                                                                        "provider":  "local"
+                                                                                    }
+                                                                                ],
+                                                                 "matched_fields":  [
+                                                                                        "destination.ip"
+                                                                                    ],
+                                                                 "status":  "match"
+                                                             },
+                                                   "replay":  {
+                                                                  "dataset":  "powershell_encoded"
+                                                              }
+                                               },
+                                      "source":  {
+                                                     "ip":  "10.10.0.21",
+                                                     "port":  49733
+                                                 },
+                                      "tags":  [
+                                                   "replay"
+                                               ],
+                                      "winlog":  {
+                                                     "channel":  "Microsoft-Windows-Sysmon/Operational",
+                                                     "computer_name":  "WKS-LAB01.lab.local",
+                                                     "event_data":  {
+                                                                        "DestinationHostname":  "-",
+                                                                        "DestinationIp":  "198.51.100.23",
+                                                                        "DestinationIsIpv6":  "false",
+                                                                        "DestinationPort":  "80",
+                                                                        "DestinationPortName":  "http",
+                                                                        "Image":  "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+                                                                        "Initiated":  "true",
+                                                                        "ProcessId":  "6012",
+                                                                        "Protocol":  "tcp",
+                                                                        "SourceHostname":  "WKS-LAB01.lab.local",
+                                                                        "SourceIp":  "10.10.0.21",
+                                                                        "SourceIsIpv6":  "false",
+                                                                        "SourcePort":  "49733",
+                                                                        "User":  "LAB\\bob",
+                                                                        "UtcTime":  "2026-12-14 09:00:01.512"
+                                                                    },
+                                                     "event_id":  3,
+                                                     "provider_name":  "Microsoft-Windows-Sysmon"
+                                                 }
+                                  }
+             }
+}

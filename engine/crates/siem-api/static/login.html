@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>SIEM lab — Connexion</title>
+<link rel="stylesheet" href="/static/app.css"></head>
+<body class="login">
+<form method="post" action="/login">
+<h1>SIEM lab — triage des alertes</h1>
+<p class="m">{{message}}</p>
+<label for="u">Compte</label><input id="u" name="username" autocomplete="username" required autofocus>
+<label for="p">Mot de passe</label><input id="p" name="password" type="password" autocomplete="current-password" required>
+<button type="submit">Se connecter</button>
+</form></body></html>

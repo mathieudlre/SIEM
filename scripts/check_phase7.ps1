@@ -218,7 +218,7 @@ Test-Step 'NATS : TLS mutuel exigé (clients chiffrés, certificat obligatoire)'
 
 # --- 4. Conteneurs durcis ------------------------------------------------------------------
 Test-Step 'Conteneurs Rust : non root, aucune capacité, pas d''élévation' {
-    $res = foreach ($c in 'siem-engine', 'siem-notify', 'siem-soar') {
+    $res = foreach ($c in 'siem-engine', 'siem-notify', 'siem-soar', 'siem-api') {
         $h = (docker inspect $c | ConvertFrom-Json)[0].HostConfig
         if ($h.CapDrop -notcontains 'ALL') { throw "$c : capacités non retirées" }
         if ($h.SecurityOpt -notcontains 'no-new-privileges:true') { throw "$c : no-new-privileges absent" }

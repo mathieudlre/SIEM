@@ -27,3 +27,8 @@ Test : modifier un enregistrement à la main → `audit verify` signale la ruptu
 - **Ancre** : pas d'export quotidien vers un volume séparé dans ce lot. La tête de chaîne est écrite dans le journal du conteneur `siem-soar` à chaque ajout, et `siemctl audit verify --expect-head` compare la tête à une valeur notée ailleurs (DEBT-15).
 - Une décision humaine n'est exécutée que si sa **demande** a été journalisée (sinon 503) ; l'alerte Prometheus `SiemJournalAuditEnEchec` signale les échecs d'écriture.
 - **Validation constatée** : tests unitaires (modification, suppression, insertion, empreinte recalculée) ; sur le lab, falsification d'une **copie** du journal détectée (« RUPTURE au numéro 1 ») ; `siem-soar` reçoit 403 en suppression, en `_update` et en suppression par `_bulk`.
+
+## Étape 2 (lot 6a, 2026-12-19)
+- Table `audit_log` dans PostgreSQL : un déclencheur refuse `UPDATE`, `DELETE` et `TRUNCATE` pour tout compte ; `siem_api` n'a que `SELECT` et `INSERT` (vérifié sur le lab). L'interdiction de réécrire, impossible dans OpenSearch (DEBT-15), est donc garantie par la base pour ce qu'écrit `siem-api`.
+- Chaque changement d'état et son enregistrement d'audit sont écrits dans la **même transaction**.
+- Les décisions SOAR restent dans l'index `siem-audit` jusqu'au lot 6b. Il y a donc deux chaînes, chacune vérifiable : `siemctl audit verify` pour OpenSearch, `GET /api/audit/verify` pour PostgreSQL.

@@ -7,12 +7,16 @@
 //! - [`tls`] (fonctionnalité `tls`) : serveur HTTPS à certificat client obligatoire ;
 //! - [`nats`] (fonctionnalité `nats`) : connexion à NATS en TLS mutuel ;
 //! - [`users`] (fonctionnalité `users`) : comptes Argon2id, rôles, sessions, limitation des essais.
+//! - [`gate`] (fonctionnalité `users`) : porte d'entrée commune des services web
+//!   (identification par jeton ou cookie, connexion, annuaire relu à chaud).
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
+#[cfg(feature = "users")]
+pub mod gate;
 #[cfg(feature = "nats")]
 pub mod nats;
 #[cfg(feature = "tls")]

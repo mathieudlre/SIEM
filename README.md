@@ -27,6 +27,7 @@ La suite est organisée en **lots** (audit, architecture cible et roadmap dans [
 | 3 | TLS mutuel interne : NATS (tous les services), SOAR → agent de réponse (identité `siem-soar` exigée), entrée de rejeu en HTTPS | ✅ |
 | 4 | Comptes nominatifs (Argon2id, sessions, verrouillage), rôles, quatre yeux pour l'isolement, journal d'audit chaîné vérifiable, comptes analystes OpenSearch | ✅ |
 | 5 | Qualité d'ingestion : brut conservé (`event.original`), empreinte d'identité et déduplication (Vector, NATS, OpenSearch), validation stricte dans le moteur et file des invalides (DLQ) | ✅ |
+| 6a | Plan de contrôle : PostgreSQL, service `siem-api` (triage des alertes, verdicts, assignation, recherche bornée, contrat OpenAPI), journal d'audit en base en ajout seul, interface sans script en ligne | ✅ |
 
 ## Architecture
 
@@ -85,6 +86,8 @@ L'hôte a 31 Go ; la VM WSL2 de Docker Desktop en voit 16 Go.
 | suricata | 768 Mo | 3 | ~435 Mo mesurés : règles ET Open en mémoire, 2 threads |
 | victim-web (nginx), lab-firewall | 64 Mo chacun | 3 | Moins de 5 Mo mesurés |
 | siem-soar (Rust) | 64 Mo | 6 | Playbooks, API de validation |
+| postgres | 256 Mo | lot 6 | ~42 Mo mesurés (2026-12-19, ~500 alertes) : état des alertes, journal d'audit |
+| siem-api (Rust), siem-api-migrate | 64 Mo chacun | lot 6 | ~7 Mo mesurés ; la migration s'arrête après exécution |
 | **Total socle (fin de projet)** | **≈ 6 Go** | | |
 
 Zeek et une instance MISP ne font **pas** partie de la stack : il n'existe aucun profil Compose `zeek` ni `misp`. MISP peut être interrogé comme fournisseur de threat intel s'il tourne ailleurs (`MISP_URL`, voir « Threat intel »). Zeek est une piste de la roadmap ([docs/ROADMAP.md](docs/ROADMAP.md)).
@@ -119,6 +122,7 @@ Au bout d'environ une minute, les trois services doivent être à l'état `healt
 | Métriques des notifications | http://localhost:9101/metrics | — |
 | Métriques du moteur | http://localhost:9100/metrics | — |
 | Validation des actions SOAR | http://localhost:9102 | compte nominatif (`siemctl user add`, voir docs/SOAR.md) |
+| Triage des alertes (siem-api) | http://localhost:9104 | compte nominatif (rôle `analyst` pour trier, voir docs/API.md) |
 
 Vérification rapide de l'état du cluster :
 
@@ -574,6 +578,17 @@ docker compose logs siem-soar | Select-String 'playbook chargé'
 3. **Le tester en `dry-run`** : déclencher l'alerte, puis lire `cargo run -q -p siemctl -- soar list`. L'action apparaît avec le statut `simulated`. Si la cible est invalide (champ absent de l'alerte), l'action apparaît en `failed` avec la raison.
 
 Une **nouvelle sorte d'action** demande deux modifications : l'agent (`engine/crates/lab-agent`, une route et sa commande inverse) et `ActionKind` dans `siem-soar`.
+
+## Triage des alertes (siem-api)
+
+Le service `siem-api` (http://localhost:9104) tient l'**état de travail** de chaque alerte dans PostgreSQL : statut (`new`, `acknowledged`, `in_progress`, `closed`), verdict à la clôture (`true_positive`, `false_positive`, `benign`) et assignation. Les alertes y arrivent seules, depuis NATS. Les comptes sont les mêmes que pour le SOAR ; il faut le rôle `analyst` pour trier, et un `viewer` ne fait que lire.
+
+- Deux analystes qui modifient la même alerte en même temps : la seconde demande reçoit 409 (« modifiée entre-temps ») au lieu d'écraser la première.
+- Chaque changement est inscrit dans un journal d'audit chaîné **en base**, dans la même transaction. La base refuse toute modification ou suppression du journal.
+- Le statut est recopié dans le document d'alerte (`siem.workflow.*`), pour filtrer dans les dashboards.
+- Recherche bornée dans les événements et les alertes : `GET /api/search` (7 jours et 100 résultats au plus).
+
+Détails, contrat OpenAPI et droits : [docs/API.md](docs/API.md). Vérification de bout en bout : `./scripts/check_api.ps1`.
 
 ## Sauvegardes et alertes d'exploitation
 

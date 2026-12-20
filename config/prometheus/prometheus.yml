@@ -25,6 +25,10 @@ scrape_configs:
     static_configs:
       - targets: ["siem-soar:9103"]
 
+  - job_name: siem-api
+    static_configs:
+      - targets: ["siem-api:9105"]
+
   - job_name: vector
     static_configs:
       - targets: ["vector:9598"]

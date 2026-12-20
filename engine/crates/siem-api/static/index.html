@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>SIEM lab — Triage des alertes</title>
+<link rel="stylesheet" href="/static/app.css"><script src="/static/app.js" defer></script></head>
+<body>
+<header><h1>Triage des alertes</h1><div id="me"><span id="who"></span> <button id="out" type="button">Se déconnecter</button></div></header>
+<nav>
+  <label for="status">Statut</label>
+  <select id="status">
+    <option value="">tous</option><option value="new" selected>nouvelles</option>
+    <option value="acknowledged">prises en compte</option><option value="in_progress">en cours</option>
+    <option value="closed">closes</option>
+  </select>
+  <button id="reload" type="button">Actualiser</button>
+</nav>
+<p id="msg" class="m" role="status"></p>
+<table><thead><tr><th>Date</th><th>Niveau</th><th>Risque</th><th>Règle</th><th>Hôte / source</th><th>Statut</th><th>Assignée à</th><th>Actions</th></tr></thead>
+<tbody id="rows"></tbody></table>
+<section id="detail" hidden><h2>Détail</h2><pre id="doc"></pre></section>
+</body></html>

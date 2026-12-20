@@ -23,78 +23,32 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
 use siem_audit::{ActorType, Entry, Outcome};
-use siem_auth::users::{Directory, LoginLimiter, Role, Sessions, User};
+use siem_auth::gate::{CLEAR_COOKIE, Gate, Login, clean_name};
+use siem_auth::users::{Role, User};
 use std::net::SocketAddr;
-use std::sync::{Arc, RwLock};
-use std::time::{Duration, Instant};
-use tracing::{info, warn};
+use std::sync::Arc;
 
 use crate::soar::Soar;
-
-pub const COOKIE: &str = "siem_session";
-
-/// Identités, sessions et limitation des essais
-pub struct Auth {
-    pub directory: RwLock<Arc<Directory>>,
-    pub sessions: Sessions,
-    pub limiter: LoginLimiter,
-}
-
-impl Auth {
-    pub fn new(directory: Directory) -> Self {
-        Auth {
-            directory: RwLock::new(Arc::new(directory)),
-            // 8 h : une journée de travail
-            sessions: Sessions::new(Duration::from_secs(8 * 3600)),
-            // 5 échecs en 15 min -> 15 min de verrouillage (par compte et par adresse)
-            limiter: LoginLimiter::new(5, Duration::from_secs(900), Duration::from_secs(900)),
-        }
-    }
-
-    pub fn directory(&self) -> Arc<Directory> {
-        self.directory
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-    }
-
-    pub fn replace_directory(&self, d: Directory) {
-        *self.directory.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(d);
-    }
-}
 
 #[derive(Clone)]
 pub struct ApiState {
     pub soar: Arc<Soar>,
-    pub auth: Arc<Auth>,
+    pub auth: Arc<Gate>,
 }
 
-fn session_token(headers: &HeaderMap) -> Option<String> {
+fn cookies(headers: &HeaderMap) -> impl Iterator<Item = &str> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(';'))
-        .find_map(|c| {
-            c.trim()
-                .strip_prefix(&format!("{COOKIE}="))
-                .map(str::to_owned)
-        })
-        .filter(|t| !t.is_empty())
 }
 
 /// Utilisateur de la requête : jeton d'API (Bearer) ou cookie de session
 fn identify(st: &ApiState, headers: &HeaderMap) -> Option<User> {
-    let auth = headers
+    let authorization = headers
         .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default();
-    if let Some(token) = auth.strip_prefix("Bearer ") {
-        return st.auth.directory().verify_token(token.trim());
-    }
-    // Session : le compte doit toujours exister ; son rôle est relu (révocation immédiate)
-    let user = session_token(headers).and_then(|t| st.auth.sessions.get(&t, Instant::now()))?;
-    st.auth.directory().find(&user.name)
+        .and_then(|v| v.to_str().ok());
+    st.auth.identify(authorization, cookies(headers))
 }
 
 fn error(code: StatusCode, msg: &str) -> Response {
@@ -293,101 +247,73 @@ async fn login(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Form(f): Form<LoginForm>,
 ) -> Response {
-    let now = Instant::now();
     // nom journalisé tel que tenté, mais borné et nettoyé
-    let name: String = f
-        .username
-        .trim()
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || "._-".contains(*c))
-        .take(64)
-        .collect::<String>()
-        .to_ascii_lowercase();
-    let (user_key, ip_key) = (format!("user:{name}"), format!("ip:{}", peer.ip()));
+    let name = clean_name(&f.username);
+    let source = peer.ip().to_string();
     let audit = |action: &str, outcome: Outcome| {
         Entry::new(&name, ActorType::Human, action, outcome, ("session", &name))
-            .details(json!({"source_ip": peer.ip().to_string()}))
+            .details(json!({"source_ip": source}))
     };
-    if st.auth.limiter.check(&user_key, now).is_err()
-        || st.auth.limiter.check(&ip_key, now).is_err()
-    {
-        let _ = st
-            .soar
-            .audit
-            .write(audit("login.locked", Outcome::Denied))
-            .await;
-        return login_page(
-            StatusCode::TOO_MANY_REQUESTS,
-            "Trop d'essais : compte ou adresse verrouillé temporairement.",
-        );
-    }
     // Argon2id est volontairement coûteux : hors du fil asynchrone
-    let directory = st.auth.directory();
-    let (n, p) = (name.clone(), f.password);
-    let user = tokio::task::spawn_blocking(move || directory.verify_password(&n, &p))
+    let (gate, n, p, s) = (st.auth.clone(), name.clone(), f.password, source.clone());
+    let outcome = tokio::task::spawn_blocking(move || gate.login(&n, &p, &s))
         .await
-        .ok()
-        .flatten();
-    let Some(user) = user else {
-        let locked =
-            st.auth.limiter.failure(&user_key, now) | st.auth.limiter.failure(&ip_key, now);
-        let _ = st
-            .soar
-            .audit
-            .write(audit("login.failure", Outcome::Failure))
-            .await;
-        if locked {
-            warn!(user = %name, ip = %peer.ip(), "connexion : verrouillage après des échecs répétés");
+        .unwrap_or(Login::Refused { locked_now: false });
+    match outcome {
+        Login::Locked => {
+            let _ = st
+                .soar
+                .audit
+                .write(audit("login.locked", Outcome::Denied))
+                .await;
+            login_page(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Trop d'essais : compte ou adresse verrouillé temporairement.",
+            )
         }
-        return login_page(StatusCode::UNAUTHORIZED, "Identifiants incorrects.");
-    };
-    st.auth.limiter.success(&user_key);
-    let token = match st.auth.sessions.create(user.clone(), now) {
-        Ok(t) => t,
-        Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}")),
-    };
-    let _ = st
-        .soar
-        .audit
-        .write(audit("login.success", Outcome::Success))
-        .await;
-    info!(user = %user.name, role = user.role.as_str(), "connexion");
-    let cookie = format!(
-        "{COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={}",
-        st.auth.sessions.ttl().as_secs()
-    );
-    let mut resp = Redirect::to("/").into_response();
-    if let Ok(v) = HeaderValue::from_str(&cookie) {
-        resp.headers_mut().insert(header::SET_COOKIE, v);
+        Login::Refused { .. } => {
+            let _ = st
+                .soar
+                .audit
+                .write(audit("login.failure", Outcome::Failure))
+                .await;
+            login_page(StatusCode::UNAUTHORIZED, "Identifiants incorrects.")
+        }
+        Login::Opened { cookie, .. } => {
+            let _ = st
+                .soar
+                .audit
+                .write(audit("login.success", Outcome::Success))
+                .await;
+            let mut resp = Redirect::to("/").into_response();
+            if let Ok(v) = HeaderValue::from_str(&cookie) {
+                resp.headers_mut().insert(header::SET_COOKIE, v);
+            }
+            resp
+        }
     }
-    resp
 }
 
 async fn logout(State(st): State<ApiState>, headers: HeaderMap) -> Response {
     if let Err(r) = csrf(&headers) {
         return r;
     }
-    if let Some(t) = session_token(&headers) {
-        if let Some(u) = st.auth.sessions.get(&t, Instant::now()) {
-            let _ = st
-                .soar
-                .audit
-                .write(Entry::new(
-                    &u.name,
-                    ActorType::Human,
-                    "logout",
-                    Outcome::Success,
-                    ("session", &u.name),
-                ))
-                .await;
-        }
-        st.auth.sessions.remove(&t);
+    if let Some(u) = st.auth.logout(cookies(&headers)) {
+        let _ = st
+            .soar
+            .audit
+            .write(Entry::new(
+                &u.name,
+                ActorType::Human,
+                "logout",
+                Outcome::Success,
+                ("session", &u.name),
+            ))
+            .await;
     }
     let mut resp = StatusCode::NO_CONTENT.into_response();
-    resp.headers_mut().insert(
-        header::SET_COOKIE,
-        HeaderValue::from_static("siem_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"),
-    );
+    resp.headers_mut()
+        .insert(header::SET_COOKIE, HeaderValue::from_static(CLEAR_COOKIE));
     resp
 }
 
@@ -511,7 +437,7 @@ mod tests {
     use axum::body::Body;
     use axum::http::Request;
     use http_body_util::BodyExt;
-    use siem_auth::users::{hash_password, new_api_token};
+    use siem_auth::users::{Directory, hash_password, new_api_token};
     use tower::ServiceExt;
     use wiremock::matchers::{method, path_regex};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -563,7 +489,7 @@ mod tests {
         Lab {
             st: ApiState {
                 soar,
-                auth: Arc::new(Auth::new(Directory::parse(&yaml).unwrap())),
+                auth: Arc::new(Gate::new(Directory::parse(&yaml).unwrap())),
             },
             tokens,
             _os: os,

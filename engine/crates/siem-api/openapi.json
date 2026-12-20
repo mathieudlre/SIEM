@@ -1,0 +1,103 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "siem-api — plan de contrôle du SIEM de lab",
+    "version": "0.6.0",
+    "description": "Triage des alertes, recherche bornée, journal d'audit. Authentification : jeton d'API personnel (Bearer) ou cookie de session (page /login). Toute requête POST exige l'en-tête X-SIEM-Request (anti-CSRF). Voir docs/API.md."
+  },
+  "servers": [{ "url": "http://localhost:9104" }],
+  "security": [{ "bearer": [] }, { "session": [] }],
+  "components": {
+    "securitySchemes": {
+      "bearer": { "type": "http", "scheme": "bearer", "description": "Jeton personnel créé par « siemctl user add »" },
+      "session": { "type": "apiKey", "in": "cookie", "name": "siem_session" }
+    },
+    "parameters": {
+      "AlertId": { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+      "Csrf": { "name": "X-SIEM-Request", "in": "header", "required": true, "schema": { "type": "string" } }
+    },
+    "schemas": {
+      "Error": { "type": "object", "required": ["error"], "properties": { "error": { "type": "string" } } },
+      "Status": { "type": "string", "enum": ["new", "acknowledged", "in_progress", "closed"] },
+      "Verdict": { "type": "string", "enum": ["true_positive", "false_positive", "benign"] },
+      "AlertState": {
+        "type": "object",
+        "required": ["alert_id", "os_index", "alert_ts", "rule_id", "rule_name", "level", "message", "status", "version", "updated_at"],
+        "properties": {
+          "alert_id": { "type": "string", "format": "uuid" },
+          "os_index": { "type": "string" },
+          "alert_ts": { "type": "string", "format": "date-time" },
+          "rule_id": { "type": "string" },
+          "rule_name": { "type": "string" },
+          "level": { "type": "string" },
+          "risk_score": { "type": ["number", "null"] },
+          "host_name": { "type": ["string", "null"] },
+          "source_ip": { "type": ["string", "null"] },
+          "message": { "type": "string" },
+          "status": { "$ref": "#/components/schemas/Status" },
+          "verdict": { "oneOf": [{ "$ref": "#/components/schemas/Verdict" }, { "type": "null" }] },
+          "assignee": { "type": ["string", "null"] },
+          "version": { "type": "integer", "description": "À renvoyer pour toute modification (contrôle de concurrence)" },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      }
+    },
+    "responses": {
+      "Unauthorized": { "description": "Authentification requise", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "Forbidden": { "description": "Rôle insuffisant (refus journalisé) ou en-tête anti-CSRF absent", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+    }
+  },
+  "paths": {
+    "/api/whoami": {
+      "get": { "summary": "Identité authentifiée", "description": "Rôle minimal : viewer.",
+        "responses": { "200": { "description": "Compte et rôle" }, "401": { "$ref": "#/components/responses/Unauthorized" } } }
+    },
+    "/api/alerts": {
+      "get": { "summary": "Liste des alertes et de leur état", "description": "Rôle minimal : viewer. Tri par date décroissante.",
+        "parameters": [
+          { "name": "status", "in": "query", "schema": { "$ref": "#/components/schemas/Status" } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 200, "default": 50 } }
+        ],
+        "responses": { "200": { "description": "Alertes", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/AlertState" } } } } },
+          "400": { "description": "Statut inconnu" }, "401": { "$ref": "#/components/responses/Unauthorized" } } }
+    },
+    "/api/alerts/{id}": {
+      "get": { "summary": "État et document complet d'une alerte", "description": "Rôle minimal : viewer. « alert » vaut null si OpenSearch est injoignable.",
+        "parameters": [{ "$ref": "#/components/parameters/AlertId" }],
+        "responses": { "200": { "description": "{ state, alert }" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "404": { "description": "Alerte inconnue" } } }
+    },
+    "/api/alerts/{id}/transition": {
+      "post": { "summary": "Changer le statut (et donner le verdict en closant)", "description": "Rôle minimal : analyst. Transitions : new → acknowledged | in_progress | closed ; acknowledged → in_progress | closed ; in_progress → closed ; closed → in_progress. Verdict obligatoire pour closed, refusé sinon. Journalisé dans la même transaction.",
+        "parameters": [{ "$ref": "#/components/parameters/AlertId" }, { "$ref": "#/components/parameters/Csrf" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["to", "version"],
+          "properties": { "to": { "$ref": "#/components/schemas/Status" }, "verdict": { "$ref": "#/components/schemas/Verdict" }, "version": { "type": "integer" } } } } } },
+        "responses": { "200": { "description": "Nouvel état", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AlertState" } } } },
+          "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "description": "Alerte inconnue" }, "409": { "description": "Version périmée : l'alerte a été modifiée entre-temps" },
+          "422": { "description": "Transition ou verdict refusés" } } }
+    },
+    "/api/alerts/{id}/assign": {
+      "post": { "summary": "Assigner l'alerte à un compte (ou retirer l'assignation)", "description": "Rôle minimal : analyst.",
+        "parameters": [{ "$ref": "#/components/parameters/AlertId" }, { "$ref": "#/components/parameters/Csrf" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["version"],
+          "properties": { "assignee": { "type": ["string", "null"] }, "version": { "type": "integer" } } } } } },
+        "responses": { "200": { "description": "Nouvel état" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "description": "Alerte inconnue" }, "409": { "description": "Version périmée" }, "422": { "description": "Compte inconnu ou désactivé" } } }
+    },
+    "/api/search": {
+      "get": { "summary": "Recherche bornée dans les événements ou les alertes", "description": "Rôle minimal : viewer. 100 résultats et 7 jours au plus ; syntaxe simple_query_string sans joker en tête, expression régulière ni recherche floue ; délai de 5 s.",
+        "parameters": [
+          { "name": "q", "in": "query", "required": true, "schema": { "type": "string", "maxLength": 512 } },
+          { "name": "target", "in": "query", "schema": { "type": "string", "enum": ["events", "alerts"], "default": "events" } },
+          { "name": "from", "in": "query", "schema": { "type": "string", "format": "date-time" } },
+          { "name": "to", "in": "query", "schema": { "type": "string", "format": "date-time" } },
+          { "name": "size", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 } }
+        ],
+        "responses": { "200": { "description": "{ total, timed_out, hits }" }, "400": { "description": "Paramètres hors bornes" }, "401": { "$ref": "#/components/responses/Unauthorized" } } }
+    },
+    "/api/audit/verify": {
+      "get": { "summary": "Vérifier la chaîne du journal d'audit (PostgreSQL)", "description": "Rôle minimal : admin.",
+        "responses": { "200": { "description": "{ records, verified, head, intact, first_break }" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" } } }
+    }
+  }
+}

@@ -130,3 +130,11 @@ groups:
         annotations:
           summary: "Événements invalides envoyés dans la DLQ (raison : {{ $labels.reason }})"
           description: "Le moteur a rejeté des événements sans les analyser (stream NATS DLQ, gardés 7 jours) : normalisation Vector cassée, ou injection d'événements malformés."
+
+      - alert: SiemRecopieStatutEnEchec
+        expr: increase(siem_api_workflow_copy_errors_total[15m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Statut des alertes non recopié dans OpenSearch"
+          description: "Le triage fonctionne (PostgreSQL fait foi), mais les dashboards ne montrent plus le statut à jour : droits du compte siem-api ou OpenSearch indisponible."

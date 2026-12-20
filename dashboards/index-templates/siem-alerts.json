@@ -73,6 +73,15 @@
         },
         "siem": {
           "properties": {
+            "workflow": {
+              "properties": {
+                "status":     { "type": "keyword" },
+                "verdict":    { "type": "keyword" },
+                "assignee":   { "type": "keyword" },
+                "version":    { "type": "long" },
+                "updated_at": { "type": "date" }
+              }
+            },
             "level":              { "type": "keyword" },
             "matched_selections": { "type": "keyword" },
             "risk_factors":       { "type": "keyword" },
