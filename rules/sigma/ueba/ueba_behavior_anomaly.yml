@@ -1,0 +1,33 @@
+title: Comportement d'authentification inhabituel (UEBA)
+id: 94fc0ba3-bdba-4353-b227-b089eb3cd927
+name: ueba_behavior_anomaly
+status: experimental
+description: |
+  Signal produit par le service siem-ai (lot 11, ADR-0009) : une heure
+  d'authentification d'un compte s'écarte de sa référence apprise (modèle ECOD
+  de PyOD sur 7 jours). L'IA ne crée pas d'alerte elle-même : elle publie un
+  ÉVÉNEMENT « ueba.anomaly », et c'est cette règle déterministe qui décide d'en
+  faire une alerte, de niveau bas. Le champ siem.ueba porte le score, le seuil
+  et les dimensions qui expliquent l'écart (contributions, valeurs typiques).
+  Précision et rappel mesurés sur données synthétiques : docs/AI_ENGINE.md.
+author: SIEM lab
+date: 2026-12-20
+tags:
+  - attack.initial-access
+  - attack.t1078
+logsource:
+  product: siem
+  service: ueba
+detection:
+  selection:
+    event.module: ueba
+    event.dataset: ueba.anomaly
+  condition: selection
+fields:
+  - user.name
+  - siem.ueba.score
+  - siem.ueba.contributions
+falsepositives:
+  - Changement légitime d'habitudes (astreinte, déplacement, nouvel outil)
+  - Référence trop courte pour un compte récent (moins de 3 authentifications par heure ignorées)
+level: low

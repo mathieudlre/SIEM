@@ -64,6 +64,14 @@ put_sec roles/siem_api "$(jq -n '{
     {index_patterns: ["siem-alerts-*"], allowed_actions: ["indices:data/write/update", "indices:data/write/index", "indices:data/write/bulk*"]}]}')"
 user siem-api        "$OPENSEARCH_API_PASSWORD"        "siem-api : triage des alertes, recherche bornée"
 put_sec rolesmapping/siem_api '{"users": ["siem-api"]}'
+# siem-ai (lot 11, ADR-0009) : LECTURE SEULE des événements, pour ses agrégats
+# horaires UEBA. Aucune écriture : ses signaux passent par NATS (events.ueba) et
+# le moteur déterministe.
+put_sec roles/siem_ai "$(jq -n '{
+  cluster_permissions: ["cluster_monitor"],
+  index_permissions: [{index_patterns: ["siem-events-*"], allowed_actions: ["read"]}]}')"
+user siem-ai         "$OPENSEARCH_AI_PASSWORD"         "siem-ai : agrégats UEBA (lecture seule)"
+put_sec rolesmapping/siem_ai '{"users": ["siem-ai"]}'
 # Serveur Dashboards : OpenSearch accorde des droits spéciaux sur les index système
 # (.kibana...) au compte NOMMÉ dans sa configuration (kibana.server_username,
 # « kibanaserver »), non modifiable par l'API. On garde donc ce nom, mais son mot

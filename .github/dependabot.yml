@@ -13,6 +13,11 @@ updates:
     ignore:
       - dependency-name: "rsigma-*"
 
+  - package-ecosystem: pip
+    directory: /ai
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
@@ -21,6 +26,7 @@ updates:
     directories:
       - /engine
       - /config/init
+      - /ai
       - /collectors/suricata
       - /lab/attacker
       - /lab/firewall

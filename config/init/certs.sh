@@ -23,7 +23,7 @@ SUBJ="/O=SIEM-lab/OU=lab"
 log() { echo "[certs] $*"; }
 
 umask 077
-SERVICES="nats vector engine notify soar api lab-agent"
+SERVICES="nats vector engine notify soar api ai lab-agent"
 mkdir -p "$D/private" "$D/public" "$D/opensearch" "$D/admin"
 for s in $SERVICES; do mkdir -p "$D/$s"; done
 
@@ -79,6 +79,7 @@ issue soar client siem-soar "clientAuth" "DNS:siem-soar"
 issue soar server siem-soar "serverAuth" "DNS:siem-soar"
 issue api server siem-api "serverAuth" "DNS:siem-api"
 issue api client siem-api "clientAuth" "DNS:siem-api"
+issue ai client siem-ai "clientAuth" "DNS:siem-ai"          # UEBA (lot 11) : client NATS
 
 cp "$D/public/ca.crt" "$D/opensearch/ca.crt"
 cp "$D/public/ca.crt" "$D/admin/ca.crt"
@@ -99,5 +100,5 @@ for s in $SERVICES; do
   chmod 644 "$D/$s/"*.crt
   chmod 600 "$D/$s/"*.key
 done
-for s in engine notify soar api; do chown -R 10001:10001 "$D/$s"; done
+for s in engine notify soar api ai; do chown -R 10001:10001 "$D/$s"; done
 log "certificats prêts"

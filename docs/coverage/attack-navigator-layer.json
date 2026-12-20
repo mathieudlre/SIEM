@@ -6,7 +6,7 @@
       "#c6dbef",
       "#08519c"
     ],
-    "maxValue": 4,
+    "maxValue": 5,
     "minValue": 0
   },
   "hideDisabled": false,
@@ -65,9 +65,9 @@
       "techniqueID": "T1071.004"
     },
     {
-      "comment": "Connexion réussie après un bruteforce (compte probablement compromis) ; Authentification réussie (toutes sources) ; Connexion réussie depuis une adresse IP malveillante connue ; Connexion d'un compte depuis une adresse jamais vue",
+      "comment": "Connexion réussie après un bruteforce (compte probablement compromis) ; Authentification réussie (toutes sources) ; Connexion réussie depuis une adresse IP malveillante connue ; Comportement d'authentification inhabituel (UEBA) ; Connexion d'un compte depuis une adresse jamais vue",
       "enabled": true,
-      "score": 4,
+      "score": 5,
       "techniqueID": "T1078"
     },
     {

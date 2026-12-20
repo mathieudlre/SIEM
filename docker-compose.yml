@@ -114,7 +114,7 @@ services:
         volume: { subpath: opensearch }
     ports:
       - "127.0.0.1:9200:9200"
-    networks: [siem]
+    networks: [siem, siem-ai]   # siem-ai : réseau interne du profil « ai » (lot 11)
     depends_on:
       certs-init:
         condition: service_completed_successfully
@@ -180,6 +180,7 @@ services:
       - NATS_NOTIFIER_PASSWORD=${NATS_NOTIFIER_PASSWORD:?définir NATS_NOTIFIER_PASSWORD dans .env}
       - NATS_SOAR_PASSWORD=${NATS_SOAR_PASSWORD:?définir NATS_SOAR_PASSWORD dans .env}
       - NATS_API_PASSWORD=${NATS_API_PASSWORD:?définir NATS_API_PASSWORD dans .env (./scripts/init_env.ps1)}
+      - NATS_AI_PASSWORD=${NATS_AI_PASSWORD:?définir NATS_AI_PASSWORD dans .env (./scripts/init_env.ps1)}
     mem_limit: 256m
     volumes:
       - ./config/nats/nats-server.conf:/etc/nats/nats-server.conf:ro
@@ -192,7 +193,7 @@ services:
     ports:
       - "127.0.0.1:4222:4222"   # clients (moteur Rust lancé hors Docker pendant le dev)
       - "127.0.0.1:8222:8222"   # monitoring HTTP
-    networks: [siem]
+    networks: [siem, siem-ai]
     depends_on:
       certs-init:
         condition: service_completed_successfully
@@ -218,6 +219,7 @@ services:
       - OPENSEARCH_SOAR_PASSWORD=${OPENSEARCH_SOAR_PASSWORD:?définir OPENSEARCH_SOAR_PASSWORD dans .env}
       - OPENSEARCH_DASHBOARDS_PASSWORD=${OPENSEARCH_DASHBOARDS_PASSWORD:?définir OPENSEARCH_DASHBOARDS_PASSWORD dans .env}
       - OPENSEARCH_API_PASSWORD=${OPENSEARCH_API_PASSWORD:?définir OPENSEARCH_API_PASSWORD dans .env (./scripts/init_env.ps1)}
+      - OPENSEARCH_AI_PASSWORD=${OPENSEARCH_AI_PASSWORD:?définir OPENSEARCH_AI_PASSWORD dans .env (./scripts/init_env.ps1)}
       - NATS_ADMIN_PASSWORD=${NATS_ADMIN_PASSWORD:?définir NATS_ADMIN_PASSWORD dans .env (./scripts/init_env.ps1)}
       - EVENTS_RETENTION_DAYS=${EVENTS_RETENTION_DAYS:-14}
       - EVENTS_STREAM_MAX_AGE=${EVENTS_STREAM_MAX_AGE:-24h}
@@ -621,6 +623,66 @@ services:
     restart: unless-stopped
     logging: *default-logging
 
+  # UEBA (lot 11, ADR-0009), profil optionnel : docker compose --profile ai up -d
+  # Lit les agrégats d'authentification (compte OpenSearch en lecture seule), apprend
+  # la référence de chaque compte (PyOD ECOD) et publie ses anomalies comme des
+  # ÉVÉNEMENTS (events.ueba) : la règle Sigma ueba_behavior_anomaly décide de
+  # l'alerte. Réseau interne : aucune sortie vers Internet, aucun port publié.
+  siem-ai:
+    build:
+      context: ./ai
+      target: runtime
+    image: siem-lab/ai:dev
+    container_name: siem-ai
+    profiles: [ai]
+    <<: *hardened
+    # Pas de read_only : Compose refuse les secrets « environment » sur un service en
+    # lecture seule (même limite que pg-backup). /tmp en tmpfs, modèles sur un volume.
+    tmpfs:
+      - /tmp:size=16m
+    environment:
+      - OPENSEARCH_URL=https://opensearch:9200
+      - OPENSEARCH_USER=siem-ai
+      - OPENSEARCH_PASSWORD_FILE=/run/secrets/opensearch_ai_password
+      - OPENSEARCH_CA_FILE=/etc/siem/ca/ca.crt
+      - NATS_URL=tls://nats:4222
+      - NATS_USER=ai
+      - NATS_PASSWORD_FILE=/run/secrets/nats_ai_password
+      - NATS_CA_FILE=/etc/siem/tls/ca.crt
+      - NATS_CERT_FILE=/etc/siem/tls/client.crt
+      - NATS_KEY_FILE=/etc/siem/tls/client.key
+      - UEBA_MODEL=${UEBA_MODEL:-ecod}
+      - UEBA_CONTAMINATION=${UEBA_CONTAMINATION:-0.005}
+      - UEBA_MIN_EVENTS=${UEBA_MIN_EVENTS:-3}
+      - UEBA_BASELINE_DAYS=${UEBA_BASELINE_DAYS:-7}
+      - UEBA_INTERVAL_SECS=${UEBA_INTERVAL_SECS:-3600}
+      - UEBA_MODEL_DIR=/models
+    secrets:
+      - opensearch_ai_password
+      - nats_ai_password
+    volumes:
+      - ai-models:/models             # modèles versionnés (10 derniers conservés)
+      - *lab-ca
+      - type: volume                  # client NATS (TLS mutuel)
+        source: certs
+        target: /etc/siem/tls
+        read_only: true
+        volume: { subpath: ai }
+    mem_limit: 512m
+    cpus: 1.0
+    networks: [siem-ai]
+    depends_on:
+      siem-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-m", "siem_ai", "healthcheck"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+    restart: unless-stopped
+    logging: *default-logging
+
   # Serveur SMTP du lab : reçoit les emails d'alerte, AUCUN n'est relayé vers
   # l'extérieur. Interface web : http://localhost:8025
   mailpit:
@@ -788,6 +850,9 @@ networks:
   lab:
     name: siem-lab
     internal: true            # pas de passerelle vers l'extérieur
+  siem-ai:
+    name: siem-ai
+    internal: true            # IA (lot 11) : OpenSearch et NATS seulement, aucune sortie
 
 volumes:
   opensearch-data:
@@ -800,6 +865,7 @@ volumes:
   snapshots:                  # sauvegardes OpenSearch (dépôt « siem-backups », lot 2)
   pg-data:                    # PostgreSQL du plan de contrôle (lot 6)
   pg-backups:                 # sauvegardes pg_dump (lot 6b)
+  ai-models:                  # modèles UEBA de siem-ai (lot 11)
 
 # Secrets Compose alimentés par les variables de .env, montés en fichiers
 # dans /run/secrets/ des seuls services qui les déclarent.
@@ -847,5 +913,9 @@ secrets:
     environment: PG_API_PASSWORD
   opensearch_api_password:
     environment: OPENSEARCH_API_PASSWORD
+  nats_ai_password:
+    environment: NATS_AI_PASSWORD
+  opensearch_ai_password:
+    environment: OPENSEARCH_AI_PASSWORD
   nats_api_password:
     environment: NATS_API_PASSWORD
