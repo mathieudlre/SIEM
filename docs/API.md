@@ -30,6 +30,8 @@ Comptes nominatifs (`secrets/siem-users.yml`, `siemctl user add`, voir [SOAR.md]
 |---|---|---|---|---|
 | `GET /api/whoami`, `GET /api/alerts`, `GET /api/alerts/{id}`, `GET /api/search` | ✅ | ✅ | ✅ | ✅ |
 | `POST /api/alerts/{id}/transition`, `POST /api/alerts/{id}/assign` | ❌ 403 | ✅ | ✅ | ✅ |
+| `POST /api/alerts/{id}/assist`, `POST /api/incidents/{id}/assist` (lot 12) | ❌ 403 | ✅ | ✅ | ✅ |
+| `GET /api/ai/analyses?target=` (lot 12) | ✅ | ✅ | ✅ | ✅ |
 | `GET /api/actions`, `GET /api/actions/{id}` | ✅ | ✅ | ✅ | ✅ |
 | `POST /api/actions/{id}/{approve, reject, rollback}` | ❌ 403 | ❌ 403 | ✅ | ✅ |
 | `GET /api/audit/verify` | ❌ | ❌ | ❌ | ✅ |
@@ -88,6 +90,10 @@ Depuis le lot 6b, c'est le **seul** journal en service : décisions des analyste
 
 Routes `/api/incidents...` (lecture dès `viewer`, travail dès `analyst`) : liste, création, détail, transition, assignation, rattachement et détachement d'alertes, commentaires, tâches, preuves, rapport Markdown et indicateurs. Règles, regroupement automatique et chaîne de conservation : [INCIDENT_MANAGEMENT.md](INCIDENT_MANAGEMENT.md).
 
+## 5 quater. Assistant SOC (lot 12)
+
+`POST /api/alerts/{id}/assist` et `POST /api/incidents/{id}/assist` (dès `analyst`, quota `AI_MAX_PER_MINUTE` par compte, sinon 429) : `siem-api` construit le contexte avec ses outils en lecture seule, l'envoie à `siem-ai` par TLS mutuel, enregistre le résultat dans `ai_analysis` et l'inscrit au journal d'audit (`ai.analysis`). La réponse est **vérifiée** (`verified`), **rejetée** par les garde-fous (`rejected`, avec la raison) ou en **erreur** ; elle porte `generated_by_ai: true`. Aucun état ne change à la suite d'une analyse. Détails : [AI_ENGINE.md](AI_ENGINE.md) §8 à §12.
+
 ## 5 bis. Actions de réponse (lot 6b)
 
 `siem-api` relaie les décisions vers l'API interne de `siem-soar` (`https://siem-soar:9102/v1/actions...`), en TLS mutuel avec son certificat `siem-api`. Le SOAR refuse toute autre identité pendant la poignée de main.
@@ -108,6 +114,8 @@ Routes `/api/incidents...` (lecture dès `viewer`, travail dès `analyst`) : lis
 | OpenSearch | `siem-api` | Lecture de `siem-alerts-*` et `siem-events-*` ; écriture limitée aux index d'alertes, pour recopier le statut |
 | NATS | `api` | Son consommateur durable sur `ALERTS` ; ne publie rien |
 | TLS (lot 6b) | certificats `siem-api` | Client de l'API interne du SOAR ; serveur de l'écoute interne (client admis : `siem-soar`) |
+| TLS (lot 12) | certificat client `siem-api` | Seul client admis par l'assistant de `siem-ai` (`AI_ALLOWED_CLIENT`) |
+| PostgreSQL (lot 12) | `siem_api` | `SELECT`, `INSERT` sur `ai_analysis` (ajout seul, déclencheurs) |
 
 **Compromis assumé** : dans OpenSearch, `_update` exige aussi le droit d'écriture `index` (le document est réécrit). Un `siem-api` compromis pourrait donc modifier le contenu d'une alerte, sans pouvoir la supprimer ni écrire ailleurs (DEBT-19). Les alertes restent par ailleurs dans le stream NATS pendant 7 jours.
 

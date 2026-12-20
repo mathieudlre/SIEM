@@ -43,6 +43,8 @@ pub struct AppState {
     pub os: Arc<OpenSearch>,
     /// API interne de siem-soar (TLS mutuel)
     pub soar: Arc<crate::soar::SoarClient>,
+    /// Assistant SOC (lot 12) : absent si `AI_URL` est vide
+    pub assist: Option<Arc<crate::assist::AssistClient>>,
 }
 
 pub(crate) fn error(code: StatusCode, msg: &str) -> Response {
@@ -494,6 +496,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/alerts/{id}", get(get_alert))
         .route("/api/alerts/{id}/transition", post(transition))
         .route("/api/alerts/{id}/assign", post(assign))
+        // Assistant SOC (lot 12) : analyse tracée, jamais suivie d'effet
+        .route("/api/alerts/{id}/assist", post(crate::assist::alert))
+        .route("/api/incidents/{id}/assist", post(crate::assist::incident))
+        .route("/api/ai/analyses", get(crate::assist::list))
         .route("/api/search", get(search))
         .route("/api/audit/verify", get(audit_verify))
         .route(
@@ -635,6 +641,7 @@ mod tests {
             gate: gate().0,
             os: os(),
             soar: soar_client(),
+            assist: None,
         };
         let spec: Value = serde_json::from_str(OPENAPI).unwrap();
         let mut checked = 0;
@@ -648,6 +655,9 @@ mod tests {
                     .replace("{evidence_id}", "6f1c7c3e-0000-5000-8000-000000000012");
                 // paramètres obligatoires : sinon la requête est refusée (400) avant
                 // même le contrôle d'identité
+                if path == "/api/ai/analyses" {
+                    uri.push_str("?target=6f1c7c3e-0000-5000-8000-000000000013");
+                }
                 if path == "/api/search" {
                     uri.push_str("?q=x");
                 }
@@ -675,6 +685,7 @@ mod tests {
             gate: gate().0,
             os: os(),
             soar: soar_client(),
+            assist: None,
         };
         let (s, h, _) = send(&st, req("GET", "/", None, None)).await;
         assert_eq!(s, StatusCode::SEE_OTHER);
@@ -706,6 +717,7 @@ mod tests {
             gate,
             os: os(),
             soar: soar_client(),
+            assist: None,
         };
         let a = alert("6f1c7c3e-0000-5000-8000-000000000010");
         db::insert_alert(&db.pool, &a).await.unwrap();
@@ -873,6 +885,7 @@ mod tests {
                 reqwest::Client::new(),
                 &soar.uri(),
             )),
+            assist: None,
         };
         let uri = format!("/api/actions/{id}/approve");
         // lecture : viewer suffit
@@ -966,6 +979,7 @@ mod tests {
             gate,
             os: os(),
             soar: soar_client(),
+            assist: None,
         };
         let a = alert("6f1c7c3e-0000-5000-8000-000000000301");
         db::insert_alert(&db.pool, &a).await.unwrap();

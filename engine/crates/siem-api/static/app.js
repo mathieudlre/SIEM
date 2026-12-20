@@ -43,6 +43,7 @@ async function detail(a) {
   try {
     const d = await api('/api/alerts/' + encodeURIComponent(a.alert_id));
     $('doc').textContent = JSON.stringify(d, null, 2);
+    assistButton($('aiassist'), '/api/alerts/' + encodeURIComponent(a.alert_id) + '/assist');
     $('detail').hidden = false;
   } catch (e) { $('msg').textContent = e.message; }
 }
@@ -123,6 +124,7 @@ async function showIncident(id) {
     if (i.assignee !== me.name) { button(acts, 'Me l\'assigner', () => incidentPost('/assign', { assignee: me.name, version: i.version })); }
   }
   $('iwork').hidden = !canTriage() || i.status === 'closed';
+  assistButton($('iai'), '/api/incidents/' + encodeURIComponent(i.id) + '/assist');
   const al = $('ialerts'); al.replaceChildren();
   for (const a of current.alerts) {
     const e = li(al, new Date(a.alert_ts).toLocaleString() + ' · ' + a.level + ' · ' + a.rule_name + ' · ' + [a.host_name, a.source_ip].filter(Boolean).join(' / ') + ' · ' + a.status + ' ');
@@ -243,3 +245,44 @@ document.addEventListener('DOMContentLoaded', async () => {
   load(); loadActions(); loadIncidents();
   setInterval(() => { load(); loadActions(); loadIncidents(); }, 15000);
 });
+
+// --- Assistant SOC (lot 12) : résumé vérifié, tracé, jamais suivi d'effet ---
+// Le texte vient d'un modèle qui a lu des logs (potentiellement hostiles) :
+// affiché par textContent, comme tout le reste, et marqué « généré par IA ».
+function renderAnalysis(box, r) {
+  box.replaceChildren();
+  const banner = document.createElement('p'); banner.className = 'banner';
+  banner.textContent = 'Généré par IA (' + r.provider + ', ' + Math.round((r.latency_ms || 0) / 100) / 10 + ' s) : à vérifier dans les documents cités. Aucune action n\'a été faite.';
+  box.appendChild(banner);
+  if (r.status !== 'verified') {
+    const p = document.createElement('p'); p.className = 'rejected';
+    p.textContent = (r.status === 'rejected' ? 'Réponse rejetée par les garde-fous : ' : 'Erreur : ') + (r.reason || '');
+    box.appendChild(p); return;
+  }
+  const o = r.output;
+  const s = document.createElement('p'); s.textContent = o.summary; box.appendChild(s);
+  const section = (title, items, fmt) => {
+    if (!items.length) { return; }
+    const h = document.createElement('h4'); h.textContent = title; box.appendChild(h);
+    const ul = document.createElement('ul'); box.appendChild(ul);
+    for (const it of items) { fmt(li(ul, ''), it); }
+  };
+  const cited = (e, it) => {
+    e.textContent = it.text + ' ';
+    const c = document.createElement('cite'); c.textContent = '[' + it.citations.join(', ') + ']'; e.appendChild(c);
+  };
+  section('Faits', o.facts, cited);
+  section('Hypothèses', o.hypotheses, (e, it) => { cited(e, it); e.insertBefore(document.createTextNode('(' + it.confidence + ') '), e.firstChild); });
+  section('À vérifier', o.next_steps, (e, it) => { e.textContent = it; });
+  section('Retiré par les garde-fous', r.issues || [], (e, it) => { e.textContent = it; });
+}
+
+function assistButton(box, path) {
+  box.replaceChildren();
+  if (!canTriage()) { return; }
+  button(box, 'Résumé par l\'IA', async () => {
+    box.replaceChildren(document.createTextNode('Analyse en cours (modèle local, jusqu\'à 2 min)…'));
+    try { renderAnalysis(box, await api(path, 'POST')); }
+    catch (e) { box.textContent = 'Assistant : ' + e.message; }
+  });
+}

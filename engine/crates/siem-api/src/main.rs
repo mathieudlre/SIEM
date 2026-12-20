@@ -9,6 +9,7 @@
 
 #[macro_use]
 mod db;
+mod assist;
 mod incident;
 mod incident_db;
 mod incident_web;
@@ -165,11 +166,27 @@ async fn main() -> Result<()> {
         internal_client,
     ));
 
+    // Assistant SOC (lot 12, profil « ai ») : client mTLS vers siem-ai, même
+    // certificat client que vers le SOAR (CN siem-api) ; désactivé si AI_URL vide
+    let assist = match std::env::var("AI_URL").ok().filter(|u| !u.is_empty()) {
+        Some(url) => {
+            info!(%url, "assistant SOC activé");
+            Some(Arc::new(assist::AssistClient::new(
+                siem_auth::serve::mtls_client_from_dir(&tls_dir)
+                    .context("client mTLS vers siem-ai")?,
+                &url,
+                env_or("AI_MAX_PER_MINUTE", "6").parse()?,
+            )))
+        }
+        None => None,
+    };
+
     let state = web::AppState {
         db: pool,
         gate,
         os,
         soar,
+        assist,
     };
     let listener = tokio::net::TcpListener::bind(env_or("API_ADDR", "0.0.0.0:9104")).await?;
     info!("siem-api à l'écoute");
