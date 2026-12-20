@@ -5,6 +5,21 @@ Les phases 0 à 7 ont été reconstituées à partir de l'historique Git.
 
 ## [Non publié]
 
+### Lot 11 — UEBA
+#### Ajouté
+- **Service `siem-ai`** (Python 3.12, profil Compose `ai`, ADR-0009) : chaque heure, agrégats d'authentification par compte lus dans OpenSearch (connexions réussies et échouées, adresses et hôtes distincts, rareté de l'heure), référence de 7 jours, PyOD ECOD (Isolation Forest en option), seuil au quantile de contamination, explication par dimension, modèles versionnés (10 conservés).
+- Les anomalies sont publiées comme **événements** (`events.ueba`) ; la règle Sigma `ueba_behavior_anomaly` (avec ses cas de test) en fait des alertes `low` (T1078). L'IA ne crée ni alerte ni action.
+- Moindre privilège : compte NATS `ai` (le seul sujet `events.ueba`), rôle OpenSearch `siem_ai` (lecture de `siem-events-*`), certificat client, réseau interne `siem-ai` sans sortie ; `scripts/check_ai.ps1` le vérifie depuis le conteneur.
+- Évaluation synthétique reproductible (`python -m siem_ai evaluate --seed 42`) : ECOD précision 94,7 %, rappel 75,0 %, taux de faux positifs 0,2 % ; résultats dans `benchmarks/results/2026-12-20-ad7ce8d-ueba/`.
+- CI : job `ai` (pytest, `pip-audit`), image `siem-ai` dans la matrice Trivy ; Dependabot pour `ai/`.
+- `docs/AI_ENGINE.md` ; DEBT-24 et DEBT-25.
+
+#### Corrigé
+- `docs/BENCHMARKS.md` : titre du document recollé en fin de ligne d'un résultat (reste d'une substitution du lot 9).
+
+#### Mise à jour
+- `./scripts/init_env.ps1` (crée `OPENSEARCH_AI_PASSWORD` et `NATS_AI_PASSWORD`, exigés même sans le profil `ai`), puis `docker compose up -d` ; pour l'UEBA : `docker compose --profile ai up -d --build`.
+
 ### Lot 10 — Détections statistiques
 #### Ajouté
 - **Moteur statistique** (`siem-correlate::stats`) : règles `rules/statistical/*.yml` de type `new_term` (valeur jamais vue pour une entité, après apprentissage, avec oubli) et `spike` (tranche au-dessus de moyenne + k écarts types et d'un minimum) ; s'appuient sur une règle Sigma d'entrée, la réduisent au silence ; état en temps des événements, persisté dans NATS KV, rechargement à chaud ; alertes expliquées (`rule.ruleset: statistical`).

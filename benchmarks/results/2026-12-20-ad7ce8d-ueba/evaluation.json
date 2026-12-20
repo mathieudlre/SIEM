@@ -1,0 +1,70 @@
+[
+  {
+    "seed": 42,
+    "model": "ecod",
+    "contamination": 0.005,
+    "train_hours": 2460,
+    "test_hours": 624,
+    "injected": 24,
+    "tp": 18,
+    "fp": 1,
+    "fn": 6,
+    "precision": 0.9474,
+    "recall": 0.75,
+    "false_positive_rate": 0.00167,
+    "explained_top_dimension": 1.0,
+    "by_kind": {
+      "nuit": {
+        "injected": 6,
+        "detected": 6
+      },
+      "discrete": {
+        "injected": 6,
+        "detected": 0
+      },
+      "spray": {
+        "injected": 6,
+        "detected": 6
+      },
+      "lateral": {
+        "injected": 6,
+        "detected": 6
+      }
+    },
+    "threshold": 10.61818154690555
+  },
+  {
+    "seed": 42,
+    "model": "iforest",
+    "contamination": 0.005,
+    "train_hours": 2460,
+    "test_hours": 624,
+    "injected": 24,
+    "tp": 7,
+    "fp": 3,
+    "fn": 17,
+    "precision": 0.7,
+    "recall": 0.2917,
+    "false_positive_rate": 0.005,
+    "explained_top_dimension": 1.0,
+    "by_kind": {
+      "nuit": {
+        "injected": 6,
+        "detected": 6
+      },
+      "discrete": {
+        "injected": 6,
+        "detected": 0
+      },
+      "spray": {
+        "injected": 6,
+        "detected": 1
+      },
+      "lateral": {
+        "injected": 6,
+        "detected": 0
+      }
+    },
+    "threshold": 0.6890895496573026
+  }
+]

@@ -406,7 +406,7 @@ sequenceDiagram
   Note over U,API: Une suggestion d'action devient au mieux une proposition SOAR en mode approval
 ```
 
-UEBA (hors ligne, périodique) : `siem-ai` lit des agrégats par entité (compte de connexions, hôtes distincts, heures, octets) via l'API, entraîne et applique ECOD / Isolation Forest, puis publie des alertes `low` expliquées par dimension. Les modèles et leurs métriques d'évaluation sont versionnés.
+UEBA (périodique, lot 11) : `siem-ai` lit des agrégats horaires par compte (connexions réussies et échouées, adresses et hôtes distincts, rareté de l'heure) dans OpenSearch, avec un compte en lecture seule, applique ECOD et publie ses anomalies comme **événements** (`events.ueba`) ; la règle Sigma `ueba_behavior_anomaly` en fait des alertes `low` expliquées par dimension. Les modèles sont versionnés ; l'évaluation est dans [AI_ENGINE.md](AI_ENGINE.md).
 
 ## 10. Déploiement
 

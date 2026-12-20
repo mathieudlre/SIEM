@@ -130,6 +130,7 @@ Chaque lot se termine par : tests exécutés et verts, documentation à jour, en
 - **Validation :** précision et rappel mesurés sur le jeu étiqueté, comparés au lot 9.
 
 ### Lot 11 ✱ — UEBA
+- **Réalisé (2026-12-20)** : voir [AI_ENGINE.md](AI_ENGINE.md). Évaluation synthétique (graine 42) : ECOD précision 94,7 %, rappel 75,0 %, taux de faux positifs 0,2 % ; Isolation Forest nettement moins bon. Écarts : agrégats lus dans OpenSearch par un compte en lecture seule (pas par `siem-api`), signaux publiés comme événements et transformés en alertes par une règle Sigma (ADR-0009, « Mise en œuvre »). Restent : groupe de pairs (DEBT-24), autres entités et mesure sur données réelles (DEBT-25).
 - **Livrables :** service Python `siem-ai` (profil `ai`, réseau interne), agrégats par entité, ECOD / Isolation Forest, alertes `low` expliquées, modèles versionnés, métriques d'évaluation ; `docs/AI_ENGINE.md` (partie UEBA).
 - **Validation :** jeu étiqueté avec comportements anormaux injectés ; taux de faux positifs mesuré et publié.
 
