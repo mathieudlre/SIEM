@@ -56,6 +56,30 @@ pub struct CorrelationDef {
 }
 
 impl CorrelationDef {
+    /// Empreinte de ce qui détermine l'état d'un groupe (type, entrées, groupement,
+    /// fenêtre, condition, champ) : au rechargement des règles ou au redémarrage, les
+    /// groupes d'une règle dont l'empreinte a changé sont abandonnés.
+    pub fn fingerprint(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let canonical = format!(
+            "{}\n{:?}\n{:?}\n{}\n{:?}\n{:?}\n{}",
+            self.kind.as_str(),
+            self.inputs,
+            self.group_by,
+            self.window_ms,
+            self.predicates
+                .iter()
+                .map(|(op, v)| format!("{op:?}{v}"))
+                .collect::<Vec<_>>(),
+            self.field,
+            self.generate
+        );
+        Sha256::digest(canonical.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
     pub fn condition_met(&self, n: u64) -> bool {
         !self.predicates.is_empty()
             && self.predicates.iter().all(|(op, v)| match op {
@@ -67,6 +91,25 @@ impl CorrelationDef {
                 ConditionOperator::Neq => n != *v,
             })
     }
+}
+
+/// Groupe sauvegardé : règle (identifiant et empreinte), clé de groupe, état
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct SavedGroup {
+    pub rule_id: String,
+    pub fingerprint: String,
+    pub group: Vec<String>,
+    pub state: GroupState,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct CorrelationSnapshot {
+    pub groups: Vec<SavedGroup>,
+}
+
+pub struct Checkpoint {
+    state: HashMap<(usize, Vec<String>), GroupState>,
+    dropped_groups: u64,
 }
 
 pub struct Correlator {
@@ -193,6 +236,69 @@ impl Correlator {
             }
         }
         out
+    }
+
+    /// Instantané de tous les groupes (persistance, ADR-0012)
+    pub fn snapshot(&self) -> CorrelationSnapshot {
+        CorrelationSnapshot {
+            groups: self
+                .state
+                .iter()
+                .map(|((ci, group), st)| SavedGroup {
+                    rule_id: self.defs[*ci].id.clone(),
+                    fingerprint: self.defs[*ci].fingerprint(),
+                    group: group.clone(),
+                    state: st.clone(),
+                })
+                .collect(),
+        }
+    }
+
+    /// Recharge un instantané : seuls les groupes des règles présentes ET inchangées
+    /// (même empreinte) sont repris. Renvoie (repris, abandonnés).
+    pub fn restore(&mut self, snap: CorrelationSnapshot) -> (usize, usize) {
+        let index: HashMap<(String, String), usize> = self
+            .defs
+            .iter()
+            .enumerate()
+            .map(|(i, d)| ((d.id.clone(), d.fingerprint()), i))
+            .collect();
+        let (mut kept, mut dropped) = (0, 0);
+        for g in snap.groups {
+            match index.get(&(g.rule_id, g.fingerprint)) {
+                Some(ci) if self.state.len() < self.max_groups => {
+                    self.state.insert((*ci, g.group), g.state);
+                    kept += 1;
+                }
+                _ => dropped += 1,
+            }
+        }
+        (kept, dropped)
+    }
+
+    /// Rechargement à chaud des règles : nouvelles définitions, groupes des règles
+    /// inchangées conservés. Renvoie (conservés, abandonnés).
+    pub fn replace_definitions(&mut self, defs: Vec<CorrelationDef>) -> (usize, usize) {
+        let snap = self.snapshot();
+        let (max_groups, dropped_groups) = (self.max_groups, self.dropped_groups);
+        *self = Correlator::new(defs, max_groups);
+        self.dropped_groups = dropped_groups;
+        self.restore(snap)
+    }
+
+    /// Point de reprise avant un lot : si les alertes du lot ne peuvent pas être
+    /// livrées (lot renvoyé en file), l'état revient au point de reprise et les
+    /// événements ne seront pas comptés deux fois.
+    pub fn checkpoint(&self) -> Checkpoint {
+        Checkpoint {
+            state: self.state.clone(),
+            dropped_groups: self.dropped_groups,
+        }
+    }
+
+    pub fn rollback(&mut self, cp: Checkpoint) {
+        self.state = cp.state;
+        self.dropped_groups = cp.dropped_groups;
     }
 
     /// Oublie les groupes inactifs depuis plus d'une fenêtre. Renvoie le nombre purgé.
@@ -452,5 +558,92 @@ mod tests {
         assert_eq!(c.dropped_groups(), 2);
         assert_eq!(c.evict_expired(t0() + Duration::seconds(120)), 2);
         assert_eq!(c.state_size(), 0);
+    }
+
+    /// ADR-0012 : 3 échecs, redémarrage (instantané JSON), 2 échecs -> alerte
+    #[test]
+    fn state_survives_a_restart_through_a_snapshot() {
+        let d = def("bf", Kind::EventCount, &["fail"], 300, 5);
+        let ids = vec!["fail".to_string()];
+        let mut before = Correlator::new(vec![d.clone()], 100);
+        for i in 0..3 {
+            assert!(
+                before
+                    .process(t0() + Duration::seconds(i), &ev("10.0.0.1"), &ids)
+                    .is_empty()
+            );
+        }
+        let json = serde_json::to_string(&before.snapshot()).unwrap();
+        let mut after = Correlator::new(vec![d], 100);
+        assert_eq!(after.restore(serde_json::from_str(&json).unwrap()), (1, 0));
+        assert!(
+            after
+                .process(t0() + Duration::seconds(3), &ev("10.0.0.1"), &ids)
+                .is_empty()
+        );
+        let fired = after.process(t0() + Duration::seconds(4), &ev("10.0.0.1"), &ids);
+        assert_eq!(fired.len(), 1);
+        assert_eq!(fired[0].value, 5);
+        // sans instantané, aucun déclenchement (le comportement d'avant le lot 8)
+        let mut cold = Correlator::new(vec![def("bf", Kind::EventCount, &["fail"], 300, 5)], 100);
+        for i in 3..5 {
+            assert!(
+                cold.process(t0() + Duration::seconds(i), &ev("10.0.0.1"), &ids)
+                    .is_empty()
+            );
+        }
+    }
+
+    #[test]
+    fn groups_of_a_changed_rule_are_dropped_on_reload() {
+        let ids = vec!["fail".to_string()];
+        let mut c = Correlator::new(
+            vec![
+                def("bf", Kind::EventCount, &["fail"], 300, 5),
+                def("other", Kind::EventCount, &["fail"], 60, 3),
+            ],
+            100,
+        );
+        c.process(t0(), &ev("10.0.0.1"), &ids);
+        assert_eq!(c.state_size(), 2);
+        // « bf » inchangée, « other » avec un nouveau seuil
+        let (kept, dropped) = c.replace_definitions(vec![
+            def("bf", Kind::EventCount, &["fail"], 300, 5),
+            def("other", Kind::EventCount, &["fail"], 60, 10),
+        ]);
+        assert_eq!((kept, dropped), (1, 1));
+        assert_eq!(c.snapshot().groups[0].rule_id, "bf");
+    }
+
+    #[test]
+    fn rollback_prevents_double_counting_of_a_redelivered_batch() {
+        let ids = vec!["fail".to_string()];
+        let mut c = Correlator::new(vec![def("bf", Kind::EventCount, &["fail"], 300, 3)], 100);
+        c.process(t0(), &ev("10.0.0.1"), &ids);
+        // lot de deux événements dont les alertes n'ont pas pu être livrées
+        let cp = c.checkpoint();
+        c.process(t0() + Duration::seconds(1), &ev("10.0.0.1"), &ids);
+        c.rollback(cp);
+        // le même lot redistribué : compté une seule fois -> pas encore 3
+        assert!(
+            c.process(t0() + Duration::seconds(1), &ev("10.0.0.1"), &ids)
+                .is_empty()
+        );
+        assert_eq!(
+            c.process(t0() + Duration::seconds(2), &ev("10.0.0.1"), &ids)
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn fingerprint_ignores_cosmetic_fields_only() {
+        let a = def("bf", Kind::EventCount, &["fail"], 300, 5);
+        let mut b = a.clone();
+        b.title = "Autre titre".into();
+        b.level = Level::Critical;
+        assert_eq!(a.fingerprint(), b.fingerprint());
+        b.window_ms += 1000;
+        assert_ne!(a.fingerprint(), b.fingerprint());
     }
 }

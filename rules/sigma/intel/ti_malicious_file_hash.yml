@@ -1,0 +1,26 @@
+title: Fichier ou processus dont l'empreinte est malveillante connue
+id: 2e8a4c1d-9b6f-4a3e-b7d5-0c1f2a3b4c5d
+status: experimental
+description: |
+  L'empreinte SHA-256 d'un fichier écrit ou d'un processus lancé figure dans les
+  IOC locaux. Le moteur annote l'événement (siem.intel.matched_fields contient
+  file.hash.sha256 ou process.hash.sha256) ; toute source qui calcule les
+  empreintes convient (Sysmon 1 et 11, auditd avec intégrité, EDR).
+references:
+  - https://attack.mitre.org/techniques/T1204/
+author: SIEM lab
+date: 2026-12-20
+tags:
+  - attack.execution
+  - attack.t1204
+logsource:
+  category: threat_intel
+detection:
+  selection:
+    siem.intel.matched_fields:
+      - file.hash.sha256
+      - process.hash.sha256
+  condition: selection
+falsepositives:
+  - Outil légitime ajouté par erreur à la liste d'empreintes
+level: high

@@ -30,6 +30,13 @@ pub struct Config {
     pub risk_model: PathBuf,
     pub local_iocs: PathBuf,
     pub correlation_max_groups: usize,
+    /// Bucket NATS KV de l'état (lot 8, ADR-0012)
+    pub state_bucket: String,
+    pub state_save_interval: Duration,
+    /// Délai de consultation des fournisseurs de TI externes, par lot d'alertes
+    pub intel_budget: Duration,
+    /// Période de vérification des fichiers de règles (rechargement à chaud)
+    pub rules_reload_interval: Duration,
     pub intel: IntelConfig,
     pub metrics_addr: SocketAddr,
     pub log_json: bool,
@@ -77,6 +84,10 @@ impl Config {
             risk_model: rules_root.join("attack/risk.yml"),
             local_iocs: rules_root.join("intel/local_iocs.yml"),
             correlation_max_groups: parse("CORRELATION_MAX_GROUPS", 100_000)?,
+            state_bucket: var_or("STATE_BUCKET", "CORRELATION"),
+            state_save_interval: Duration::from_secs(parse("STATE_SAVE_INTERVAL_SECS", 30)?),
+            intel_budget: Duration::from_millis(parse("INTEL_BUDGET_MS", 2000)?),
+            rules_reload_interval: Duration::from_secs(parse("RULES_RELOAD_INTERVAL_SECS", 30)?),
             intel: IntelConfig {
                 abuseipdb_key: optional_secret("ABUSEIPDB_API_KEY")?,
                 abuseipdb_min_score: parse("ABUSEIPDB_MIN_SCORE", 50)?,

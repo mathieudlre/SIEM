@@ -1,0 +1,28 @@
+title: Résolution ou accès à un domaine malveillant connu
+id: 9c3f6b2e-4d1a-4f7b-8e2c-6a5d1b0f3e71
+status: experimental
+description: |
+  Une machine résout ou contacte un domaine présent dans les IOC locaux (sous-
+  domaines compris) : serveur de commande et contrôle, hameçonnage, charge
+  malveillante. Le moteur annote l'événement (siem.intel.matched_fields contient
+  dns.question.name, url.domain ou destination.domain) ; la règle s'applique à
+  toute source (DNS de Zeek ou Suricata, proxy, Sysmon 22).
+references:
+  - https://attack.mitre.org/techniques/T1071/004/
+author: SIEM lab
+date: 2026-12-20
+tags:
+  - attack.command-and-control
+  - attack.t1071.004
+logsource:
+  category: threat_intel
+detection:
+  selection:
+    siem.intel.matched_fields:
+      - dns.question.name
+      - url.domain
+      - destination.domain
+  condition: selection
+falsepositives:
+  - Domaine partagé ou réattribué (indicateur trop ancien : voir valid_until et decay_days)
+level: high

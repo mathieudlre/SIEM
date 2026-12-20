@@ -1,6 +1,6 @@
 # Roadmap
 
-> **Statut :** validée le 2026-12-14 (décisions D1 à D6 acceptées). Lots 0 à 7 : réalisés (le lot 6 a été livré en deux parties : 6a, plan de contrôle et triage des alertes ; 6b, bascule des décisions SOAR et sauvegarde PostgreSQL) (voir [CHANGELOG.md](../CHANGELOG.md)).
+> **Statut :** validée le 2026-12-14 (décisions D1 à D6 acceptées). Lots 0 à 8 : réalisés (le lot 6 a été livré en deux parties : 6a, plan de contrôle et triage des alertes ; 6b, bascule des décisions SOAR et sauvegarde PostgreSQL) (voir [CHANGELOG.md](../CHANGELOG.md)).
 > Entrées : [AUDIT.md](AUDIT.md), [FEATURE_MATRIX.md](FEATURE_MATRIX.md), [ARCHITECTURE.md](ARCHITECTURE.md), [THREAT_MODEL.md](THREAT_MODEL.md), [ADR](adr/README.md).
 > Les durées sont des **estimations** pour une personne, pas des engagements.
 
@@ -114,6 +114,7 @@ Chaque lot se termine par : tests exécutés et verts, documentation à jour, en
 - **Validation :** scénario bruteforce → un incident regroupant ses alertes ; transitions interdites refusées.
 
 ### Lot 8 — Moteur
+- **Réalisé (2026-12-20)** : voir [CORRELATION_ENGINE.md](CORRELATION_ENGINE.md) et [RISK_ENGINE.md](RISK_ENGINE.md). Écarts : la RBA exige une diversité de règles (`min_distinct_rules`), sans quoi chaque bruteforce produisait une alerte RBA ; les groupes de `siem-notify` ne sont pas encore persistés (DEBT-22).
 - **Livrables :** état de corrélation et de regroupement dans NATS KV ; rechargement à chaud des règles ; budget de temps pour la TI externe ; risque cumulé par entité avec décroissance et alerte RBA ; `valid_until` et décroissance de confiance des IOC, domaines et hachés ; `docs/CORRELATION_ENGINE.md`, `docs/RISK_ENGINE.md`.
 - **Validation :** redémarrage pendant un bruteforce → alerte quand même ; fournisseur TI lent simulé → latence bornée ; scénario d'alertes faibles cumulées → alerte RBA.
 - **Risque :** élevé (cœur de détection) → tous les scénarios existants doivent rester verts, nouveaux scénarios ajoutés avant le code.

@@ -27,7 +27,9 @@ mod engine;
 mod load;
 mod state;
 
-pub use engine::{CorrelationDef, Correlator, Kind};
+pub use engine::{Checkpoint, CorrelationDef, CorrelationSnapshot, Correlator, Kind, SavedGroup};
+pub use state::GroupState;
+pub mod risk;
 pub use load::load_correlations;
 
 #[derive(Debug, thiserror::Error)]

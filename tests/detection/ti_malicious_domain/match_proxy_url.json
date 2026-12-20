@@ -1,0 +1,1 @@
+{"@timestamp":"2026-12-20T09:00:00Z","host":{"name":"WKS-LAB01"},"url":{"domain":"c2.example","path":"/gate.php"},"event":{"module":"proxy","category":["web"],"type":["access"]},"siem":{"intel":{"status":"match","indicators":[{"provider":"local","domain":"c2.example","confidence":"Medium"}],"matched_fields":["url.domain"]}}}

@@ -231,4 +231,14 @@ ensure_stream ALERTS 'alerts.>' "${ALERTS_STREAM_MAX_AGE:-7d}" "${ALERTS_STREAM_
 # (raison dans l'en-tête Siem-Dlq-Reason), au lieu d'être jetés sans trace.
 ensure_stream DLQ 'dlq.>' "${DLQ_STREAM_MAX_AGE:-7d}" "${DLQ_STREAM_MAX_BYTES:-256MB}"
 
+# État de corrélation persistant du moteur (lot 8, ADR-0012) : bucket KV, une
+# seule version par clé (l'instantané courant) ; 1 Mio au plus par valeur
+# (taille maximale d'un message NATS).
+if $NATS kv info CORRELATION >/dev/null 2>&1; then
+  log "bucket KV 'CORRELATION' présent"
+else
+  $NATS kv add CORRELATION --history 1 --storage file --replicas 1 --max-bucket-size 64MiB --max-value-size 1MiB >/dev/null
+  log "bucket KV 'CORRELATION' créé"
+fi
+
 log "initialisation terminée"

@@ -146,6 +146,24 @@ impl ThreatIntel {
                 indicators.push(json!({"ip": ip.to_string(), "provider": v.provider, "confidence": v.confidence, "description": v.description}));
             }
         }
+        // Domaines et empreintes : IOC locaux seulement (lot 8)
+        let now = chrono::Utc::now();
+        for field in ["dns.question.name", "url.domain", "destination.domain"] {
+            if let Some(name) = dotted_str(event, field)
+                && let Some(v) = self.local.lookup_domain(name, now)
+            {
+                fields.push(field);
+                indicators.push(json!({"domain": name, "provider": v.provider, "confidence": v.confidence, "description": v.description}));
+            }
+        }
+        for field in ["file.hash.sha256", "process.hash.sha256"] {
+            if let Some(h) = dotted_str(event, field)
+                && let Some(v) = self.local.lookup_sha256(h, now)
+            {
+                fields.push(field);
+                indicators.push(json!({"sha256": h, "provider": v.provider, "confidence": v.confidence, "description": v.description}));
+            }
+        }
         if fields.is_empty() {
             return false;
         }
@@ -241,4 +259,13 @@ impl ThreatIntel {
         }
         None
     }
+}
+
+/// Valeur texte d'un champ en notation pointée (« dns.question.name »)
+fn dotted_str<'a>(event: &'a Value, dotted: &str) -> Option<&'a str> {
+    event
+        .get(dotted)
+        .or_else(|| dotted.split('.').try_fold(event, |cur, p| cur.get(p)))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
 }

@@ -15,6 +15,7 @@ mod config;
 mod health;
 mod opensearch;
 mod pipeline;
+mod state;
 mod telemetry;
 mod validate;
 
@@ -105,6 +106,34 @@ async fn main() -> Result<()> {
         .context("création du consommateur JetStream")?;
     info!(stream = %cfg.events_stream, consumer = %cfg.consumer_name, "en attente d'événements");
 
+    // État persistant (lot 8, ADR-0012) : reprise des fenêtres de corrélation et du
+    // risque cumulé. Bucket absent ou illisible : démarrage à vide, sans échec.
+    let store = match state::StateStore::open(&js, &cfg.state_bucket).await {
+        Ok(s) => Some(s),
+        Err(e) => {
+            warn!("état persistant indisponible ({e:#}) : corrélation en mémoire seulement");
+            None
+        }
+    };
+    if let Some(s) = &store
+        && let Some(snap) = s.load().await
+    {
+        let saved_at = snap.saved_at;
+        let (kept, dropped, entities) = pipeline.restore(snap);
+        info!(
+            groups = kept,
+            dropped,
+            entities,
+            last_seq = pipeline.last_seq(),
+            ?saved_at,
+            "état de corrélation repris"
+        );
+    }
+    let mut last_save = Instant::now();
+    let mut saved_seq = pipeline.last_seq();
+    let mut rules_print = pipeline::rules_fingerprint(&cfg.rules_dir);
+    let mut last_rules_check = Instant::now();
+
     let shutdown = shutdown_signal();
     tokio::pin!(shutdown);
     // Santé de la pipeline : un document siem-health toutes les 30 s, écrit ENTRE
@@ -118,12 +147,55 @@ async fn main() -> Result<()> {
             () = &mut shutdown => {
                 // Un lot interrompu n'est pas acquitté : il sera redistribué.
                 info!("arrêt demandé");
+                if let Some(s) = &store {
+                    match s.save(&pipeline.snapshot()).await {
+                        Ok(n) => info!(bytes = n, last_seq = pipeline.last_seq(), "état de corrélation sauvegardé à l'arrêt"),
+                        Err(e) => warn!("sauvegarde de l'état à l'arrêt : {e:#}"),
+                    }
+                }
                 break;
             }
             result = process_batch(&consumer, &js, &mut pipeline, &opensearch, &cfg) => {
                 match result {
                     Ok((events, alerts)) => {
                         window.add(events, alerts);
+                        // Instantané APRÈS acquittement, au plus toutes les N secondes
+                        if let Some(s) = &store
+                            && pipeline.last_seq() != saved_seq
+                            && last_save.elapsed() >= cfg.state_save_interval
+                        {
+                            last_save = Instant::now();
+                            match s.save(&pipeline.snapshot()).await {
+                                Ok(n) => {
+                                    saved_seq = pipeline.last_seq();
+                                    gauge!("siem_state_snapshot_bytes").set(n as f64);
+                                }
+                                Err(e) => {
+                                    counter!("siem_state_save_errors_total").increment(1);
+                                    warn!("sauvegarde de l'état : {e:#}");
+                                }
+                            }
+                        }
+                        // Rechargement à chaud des règles (fichiers modifiés)
+                        if last_rules_check.elapsed() >= cfg.rules_reload_interval {
+                            last_rules_check = Instant::now();
+                            let print = pipeline::rules_fingerprint(&cfg.rules_dir);
+                            if print != rules_print {
+                                match pipeline.reload_rules(&cfg) {
+                                    Ok((kept, dropped)) => {
+                                        rules_print = print;
+                                        counter!("siem_rules_reloads_total").increment(1);
+                                        gauge!(RULES_LOADED).set((pipeline.detector.rule_count() + pipeline.correlation_count()) as f64);
+                                        info!(rules = pipeline.detector.rule_count(), correlations = pipeline.correlation_count(), groups_kept = kept, groups_dropped = dropped, "règles rechargées");
+                                    }
+                                    Err(e) => {
+                                        counter!("siem_rules_reload_errors_total").increment(1);
+                                        error!("rechargement des règles refusé, règles précédentes conservées : {e:#}");
+                                        rules_print = print;
+                                    }
+                                }
+                            }
+                        }
                         if last_health.elapsed() >= HEALTH_INTERVAL {
                             last_health = Instant::now();
                             let doc = window.report(&consumer, &stream, &pipeline).await;
@@ -159,6 +231,8 @@ async fn process_batch(
         .context("demande d'un lot")?;
 
     let now = Utc::now();
+    // point de reprise : si les alertes du lot ne peuvent pas être livrées
+    let checkpoint = pipeline.checkpoint();
     let mut processed = Vec::new();
     let mut alerts = Vec::new();
     while let Some(message) = batch.next().await {
@@ -235,6 +309,7 @@ async fn process_batch(
                 "écriture des alertes impossible : {e:#} ; {} événement(s) renvoyé(s) en file",
                 processed.len()
             );
+            pipeline.rollback(checkpoint);
             for m in &processed {
                 let _ = m.ack_with(AckKind::Nak(Some(RETRY_DELAY))).await;
             }
