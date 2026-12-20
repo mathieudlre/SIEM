@@ -19,8 +19,8 @@ users = ["dep:argon2", "dep:getrandom", "dep:serde", "dep:serde-saphyr", "dep:to
 
 [dependencies]
 anyhow.workspace = true
-base64 = "0.22.1"
-sha2 = "0.10.9"
+base64 = "0.23.1"
+sha2 = "0.11.3"
 subtle = "2.6.1"
 async-nats = { workspace = true, optional = true }
 # Fournisseur cryptographique aws-lc (défaut de rustls, déjà utilisé par reqwest) :
