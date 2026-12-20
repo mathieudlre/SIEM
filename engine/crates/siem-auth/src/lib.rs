@@ -19,6 +19,8 @@ use subtle::ConstantTimeEq;
 pub mod gate;
 #[cfg(feature = "nats")]
 pub mod nats;
+#[cfg(feature = "serve")]
+pub mod serve;
 #[cfg(feature = "tls")]
 pub mod tls;
 #[cfg(feature = "users")]

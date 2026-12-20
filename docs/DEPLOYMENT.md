@@ -62,6 +62,8 @@ cargo run -q -p siemctl -- user add <nom> --role responder
 
 L'ancienne clé `SOAR_API_TOKEN` de `.env` n'est plus lue. Pour Dashboards, des comptes analystes nominatifs se créent avec `./scripts/add_os_user.ps1` (voir [SOAR.md](SOAR.md)).
 
+**Passage au lot 6b (décisions SOAR via siem-api).** `build` puis `up -d` suffisent : `certs-init` émet les certificats serveur de `siem-soar` et `siem-api`, `storage-init` prépare le volume `pg-backups`, `siem-init` retire au SOAR ses droits sur `siem-audit`, `siem-api-migrate` ajoute le suivi de recopie. La page http://localhost:9102 n'existe plus : les décisions se prennent sur http://localhost:9104, et `siemctl soar` vise :9104 (variable `SIEM_API_URL` au lieu de `SOAR_URL`).
+
 **Passage au lot 6a (plan de contrôle).** Lancer d'abord `./scripts/init_env.ps1` : il ajoute 5 secrets (PostgreSQL, comptes OpenSearch et NATS de `siem-api`). Après `build` et `up -d`, redémarrer NATS, dont la configuration (nouveau compte `api`) est montée depuis le dépôt :
 
 ```powershell
@@ -92,6 +94,7 @@ docker compose restart nats vector
 
 | Donnée | Sauvegarde | Où |
 |---|---|---|
+| Base PostgreSQL `siem` (état de triage, journal d'audit en service) | **Automatique**, `pg_dump` quotidien par le service `pg-backup` (au démarrage puis toutes les 24 h, 14 jours conservés) ; à la demande avec `backup.ps1` ou `backup_postgres.ps1` | Volume Docker `pg-backups` |
 | Index `siem-*` (événements, alertes, santé, journal SOAR) | **Automatique**, chaque nuit à 03:00 UTC (politique Snapshot Management `siem-daily`) ; à la demande avec `backup.ps1` | Dépôt `siem-backups`, volume Docker `snapshots` |
 | État de corrélation, groupes de notifications | Non (en mémoire, voir ADR-0012) | — |
 | Stream NATS `EVENTS` | Non : tampon de 24 h, les événements sont aussi dans OpenSearch | Volume `nats-data` |
@@ -109,9 +112,14 @@ Réglages (`.env`) : `SNAPSHOT_CRON` (expression cron, UTC), `SNAPSHOT_MAX_AGE` 
 | Consulter un snapshot **sans rien écraser** | `./scripts/restore.ps1 -Snapshot <nom>` → index `restored-siem-*` |
 | Restaurer une partie | `./scripts/restore.ps1 -Snapshot <nom> -Indices 'siem-alerts-*'` |
 | **Remplacer** des index par leur sauvegarde | `./scripts/restore.ps1 -Snapshot <nom> -Indices '<index>' -Replace` — les index sont fermés puis restaurés ; **les documents écrits après le snapshot sont perdus** |
-| Vérifier toute la chaîne | `./scripts/check_backup.ps1` (snapshot de test, restauration sous un autre nom, comparaison, nettoyage ; ne touche pas aux index en service) |
+| Sauvegarde PostgreSQL immédiate | `./scripts/backup_postgres.ps1` (aussi faite par `backup.ps1`) ; liste : `-List` |
+| Consulter une sauvegarde PostgreSQL **sans rien écraser** | `./scripts/restore_postgres.ps1 -Dump <fichier>` → base `siem_restored` (`-Database <nom>` pour un autre nom) |
+| **Remplacer** la base en service | `./scripts/restore_postgres.ps1 -Dump <fichier> -Replace` — `siem-api` et `siem-soar` sont arrêtés pendant la restauration ; **le triage et le journal écrits après la sauvegarde sont perdus** |
+| Vérifier toute la chaîne | `./scripts/check_backup.ps1` (snapshot de test, restauration sous un autre nom, comparaison, nettoyage ; ne touche pas aux index en service ; même principe pour PostgreSQL : restauration dans la base `siem_check_restore`, comparaison, suppression) |
 
 Les index restaurés sous un préfixe ne correspondent plus à `siem-*` : ils n'apparaissent pas dans les dashboards et la rétention ISM ne les supprime pas. Les supprimer après usage (Dashboards → Dev Tools : `DELETE /restored-*`).
+
+Réglages PostgreSQL (`.env`) : `PG_BACKUP_INTERVAL_SECS` (86400), `PG_BACKUP_RETENTION_DAYS` (14).
 
 ### Copie hors du poste
 
@@ -119,6 +127,12 @@ Le volume `snapshots` est sur la même machine que les données : il protège d'
 
 ```powershell
 docker run --rm -v siem-lab_snapshots:/s:ro -v "${PWD}:/out" alpine tar czf /out/siem-snapshots.tgz -C /s .
+```
+
+Même principe pour les sauvegardes PostgreSQL (fichiers `.dump`, restaurables avec `pg_restore` sur n'importe quel PostgreSQL 17) :
+
+```powershell
+docker run --rm -v siem-lab_pg-backups:/b:ro -v "${PWD}:/out" alpine tar czf /out/siem-pg-backups.tgz -C /b .
 ```
 
 Restauration sur une nouvelle installation : extraire l'archive dans le volume `snapshots` (même commande avec `tar xzf`, volume monté en écriture), relancer `siem-init`, puis `restore.ps1`.
@@ -162,6 +176,5 @@ puis `docker compose restart prometheus`.
 | 8080, 8686 | Vector (rejeu HTTPS authentifié, API) |
 | 9090 | Prometheus |
 | 9100, 9101 | Métriques du moteur et du notificateur |
-| 9102 | Page et API de validation SOAR |
-| 9104, 9105 | siem-api : interface de triage et API ; métriques |
+| 9104, 9105 | siem-api : interface de triage et de validation des actions SOAR, API ; métriques |
 | 8025 | Mailpit (emails du lab) |

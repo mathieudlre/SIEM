@@ -30,3 +30,9 @@ Contrat OpenAPI vérifié en CI ; tests d'autorisation par rôle sur chaque rout
 - Binaire `siem-api` (axum) : triage des alertes, recherche bornée, vérification du journal d'audit, interface web (HTML et JavaScript servis comme fichiers, **CSP sans script en ligne**). Contrat `openapi.json` écrit à la main, vérifié par un test (chaque opération décrite existe et exige une identité).
 - Authentification commune : le module `siem_auth::gate` (annuaire relu à chaud, sessions, verrouillage, identification par jeton ou cookie) est maintenant partagé par `siem-soar` et `siem-api`.
 - **Lot découpé** : la bascule des décisions SOAR vers `siem-api`, l'API de `siem-soar` réservée à `siem-api` (mTLS) et le retrait de la page :9102 forment le **lot 6b**. En attendant, les deux interfaces coexistent, avec des sessions séparées.
+
+## Mise en œuvre (lot 6b, 2026-12-20)
+- `siem-api` est le **seul** point d'entrée des humains : il authentifie, vérifie le rôle (`responder`), journalise la demande puis relaie la décision vers l'API interne de `siem-soar`, avec le nom du compte.
+- L'API de `siem-soar` (:9102) n'est plus servie qu'en HTTPS à TLS mutuel à l'identité `siem-api` (`siem_auth::serve::serve_mtls`, contrôle du `subjectAltName` après la poignée de main). Plus de page web, de sessions ni de fichier d'utilisateurs dans le SOAR ; port non publié. Vérifié sur le lab : depuis `attacker`, la connexion est refusée en HTTPS et rien ne répond en HTTP.
+- Sens inverse : les faits de service du SOAR passent par l'écoute interne de `siem-api` (:9106, mTLS, identité `siem-soar`), qui impose l'acteur `siem-soar` et le domaine `soar.*`.
+- `siemctl soar` vise `siem-api` (même chemin `/api/actions`, même jeton personnel) : la compatibilité annoncée est tenue.

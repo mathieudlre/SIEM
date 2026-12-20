@@ -14,20 +14,24 @@ flowchart LR
   A -->|état, audit<br/>réseau siem-control| P[(PostgreSQL)]
   A -->|lecture, recherche bornée,<br/>recopie du statut| O[(OpenSearch)]
   H[Analyste<br/>navigateur ou jeton] -->|:9104| A
+  A -->|décisions, mTLS :9102| S[siem-soar]
+  S -->|faits de service, mTLS :9106| A
 ```
 
 - **PostgreSQL** est la source de vérité de l'état ; il est sur un réseau interne (`siem-control`), joignable par `siem-api` seulement, et non exposé sur le poste.
-- **OpenSearch** reste la source des alertes (immuables) et des événements. Le statut de travail est **recopié au mieux** dans `siem.workflow.*` du document d'alerte, pour les dashboards. En cas d'écart, PostgreSQL fait foi. Un échec de recopie est compté (`siem_api_workflow_copy_errors_total`) et alerté (`SiemRecopieStatutEnEchec`).
+- **OpenSearch** reste la source des alertes (immuables) et des événements. Le statut de travail est **recopié au mieux** dans `siem.workflow.*` du document d'alerte, pour les dashboards. En cas d'écart, PostgreSQL fait foi. Chaque recopie réussie est notée en base (`os_synced_version`) ; une tâche reprend chaque minute les recopies en échec. Le retard restant est publié (`siem_api_workflow_unsynced`) et alerté au-delà de 15 min (`SiemRecopieStatutEnEchec`).
 - **Alimentation** : consommateur NATS durable `siem-api` sur le stream `ALERTS`. Au premier démarrage, il reprend les alertes encore présentes dans le stream (7 jours). L'insertion est idempotente : une alerte redistribuée ne change rien.
 
 ## 2. Authentification et rôles
 
-Mêmes comptes que `siem-soar` (`secrets/siem-users.yml`, `siemctl user add`, voir [SOAR.md](SOAR.md)) : page de connexion et cookie de session, ou jeton personnel `Authorization: Bearer`. Toute requête POST de l'API exige l'en-tête `X-SIEM-Request` (anti-CSRF). Les sessions sont propres à chaque service : se connecter à `siem-api` ne connecte pas à la page du SOAR (DEBT-16).
+Comptes nominatifs (`secrets/siem-users.yml`, `siemctl user add`, voir [SOAR.md](SOAR.md)) : page de connexion et cookie de session, ou jeton personnel `Authorization: Bearer`. Toute requête POST de l'API exige l'en-tête `X-SIEM-Request` (anti-CSRF). Depuis le lot 6b, `siem-api` est le **seul** service qui authentifie les analystes.
 
 | Route | viewer | analyst | responder | admin |
 |---|---|---|---|---|
 | `GET /api/whoami`, `GET /api/alerts`, `GET /api/alerts/{id}`, `GET /api/search` | ✅ | ✅ | ✅ | ✅ |
 | `POST /api/alerts/{id}/transition`, `POST /api/alerts/{id}/assign` | ❌ 403 | ✅ | ✅ | ✅ |
+| `GET /api/actions`, `GET /api/actions/{id}` | ✅ | ✅ | ✅ | ✅ |
+| `POST /api/actions/{id}/{approve, reject, rollback}` | ❌ 403 | ❌ 403 | ✅ | ✅ |
 | `GET /api/audit/verify` | ❌ | ❌ | ❌ | ✅ |
 
 Chaque refus (403) est inscrit dans le journal d'audit (`authz.denied`).
@@ -78,7 +82,18 @@ Table `audit_log` : même modèle et même chaînage SHA-256 que l'index `siem-a
 - Ajouts sérialisés par un verrou consultatif (`pg_advisory_xact_lock`).
 - `GET /api/audit/verify` (admin) recalcule la chaîne et donne la tête et la première rupture éventuelle.
 
-Les décisions SOAR restent pour l'instant inscrites par `siem-soar` dans l'index `siem-audit` : elles passeront par `siem-api` au lot 6b.
+Depuis le lot 6b, c'est le **seul** journal en service : décisions des analystes (demande, puis résultat) et faits de service du SOAR, reçus sur l'écoute interne. L'index `siem-audit` (lots 4 à 6a) est figé, toujours vérifiable par `siemctl audit verify`.
+
+## 5 bis. Actions de réponse (lot 6b)
+
+`siem-api` relaie les décisions vers l'API interne de `siem-soar` (`https://siem-soar:9102/v1/actions...`), en TLS mutuel avec son certificat `siem-api`. Le SOAR refuse toute autre identité pendant la poignée de main.
+
+1. Contrôles dans `siem-api` : en-tête anti-CSRF, rôle `responder`, identifiant d'action (UUID, caractères sûrs).
+2. Demande inscrite au journal (`soar.<verbe>.request`) : si l'écriture échoue, **503** et rien n'est transmis.
+3. Appel du SOAR avec le **nom du compte** (`{"actor": "<nom>"}`) : le SOAR applique le mode effectif, l'expiration et les quatre yeux (deux noms distincts pour une action sensible).
+4. Résultat journalisé (`soar.<verbe>`, succès ou échec avec le message du SOAR) et relayé (200, 404 ou 409).
+
+**Écoute interne** (`:9106`, TLS mutuel, identité `siem-soar` exigée) : `POST /internal/audit` reçoit les faits du SOAR (proposition, exécution automatique, expiration). `siem-api` impose l'acteur `siem-soar` (type service) et refuse tout autre domaine que `soar.*`, ainsi que tout champ `actor`.
 
 ## 6. Comptes et droits
 
@@ -88,6 +103,7 @@ Les décisions SOAR restent pour l'instant inscrites par `siem-soar` dans l'inde
 | PostgreSQL | `siem_api` | `SELECT`, `INSERT`, `UPDATE` sur `alert_state` ; `SELECT`, `INSERT` sur `audit_log` ; **aucun** droit de créer ou modifier des tables |
 | OpenSearch | `siem-api` | Lecture de `siem-alerts-*` et `siem-events-*` ; écriture limitée aux index d'alertes, pour recopier le statut |
 | NATS | `api` | Son consommateur durable sur `ALERTS` ; ne publie rien |
+| TLS (lot 6b) | certificats `siem-api` | Client de l'API interne du SOAR ; serveur de l'écoute interne (client admis : `siem-soar`) |
 
 **Compromis assumé** : dans OpenSearch, `_update` exige aussi le droit d'écriture `index` (le document est réécrit). Un `siem-api` compromis pourrait donc modifier le contenu d'une alerte, sans pouvoir la supprimer ni écrire ailleurs (DEBT-19). Les alertes restent par ailleurs dans le stream NATS pendant 7 jours.
 

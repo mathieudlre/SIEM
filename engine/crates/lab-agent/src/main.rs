@@ -33,8 +33,6 @@ use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio_rustls::rustls;
-use tower::ServiceExt;
 use tracing::{info, warn};
 
 /// Comptes jamais verrouillables
@@ -475,61 +473,8 @@ async fn main() -> anyhow::Result<()> {
     let addr = SocketAddr::from(([0, 0, 0, 0], ops::AGENT_PORT));
     info!(%addr, client = %client_name, "lab-agent à l'écoute (HTTPS, certificat client obligatoire)");
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    serve_mtls(listener, router(state), Arc::new(tls), client_name).await;
+    siem_auth::serve::serve_mtls(listener, router(state), Arc::new(tls), client_name).await;
     Ok(())
-}
-
-/// Sert `app` en HTTPS : chaque connexion doit présenter un certificat client de
-/// la CA du lab portant l'identité `client_name`, sinon elle est fermée avant
-/// toute lecture de requête (le jeton n'est jamais exposé ni testé).
-async fn serve_mtls(
-    listener: tokio::net::TcpListener,
-    app: Router,
-    tls: Arc<rustls::ServerConfig>,
-    client_name: String,
-) {
-    let acceptor = tokio_rustls::TlsAcceptor::from(tls);
-    loop {
-        let (tcp, peer) = match listener.accept().await {
-            Ok(c) => c,
-            Err(e) => {
-                warn!("accept : {e}");
-                tokio::time::sleep(Duration::from_millis(100)).await;
-                continue;
-            }
-        };
-        let (acceptor, app, client_name) = (acceptor.clone(), app.clone(), client_name.clone());
-        tokio::spawn(async move {
-            let stream =
-                match tokio::time::timeout(Duration::from_secs(10), acceptor.accept(tcp)).await {
-                    Ok(Ok(s)) => s,
-                    Ok(Err(e)) => {
-                        warn!(%peer, "connexion TLS refusée : {e}");
-                        return;
-                    }
-                    Err(_) => {
-                        warn!(%peer, "connexion TLS refusée : délai dépassé");
-                        return;
-                    }
-                };
-            if !siem_auth::tls::peer_is(stream.get_ref().1.peer_certificates(), &client_name) {
-                warn!(%peer, expected = %client_name, "certificat client refusé : identité inattendue");
-                return;
-            }
-            let svc = hyper::service::service_fn(
-                move |mut req: hyper::Request<hyper::body::Incoming>| {
-                    req.extensions_mut().insert(ConnectInfo(peer));
-                    app.clone().oneshot(req)
-                },
-            );
-            if let Err(e) = hyper::server::conn::http1::Builder::new()
-                .serve_connection(hyper_util::rt::TokioIo::new(stream), svc)
-                .await
-            {
-                warn!(%peer, "connexion HTTP : {e}");
-            }
-        });
-    }
 }
 
 #[cfg(test)]
@@ -538,6 +483,7 @@ mod tests {
     use axum::body::Body;
     use axum::http::Request;
     use http_body_util::BodyExt;
+    use tower::ServiceExt;
 
     const TOKEN: &str = "jeton-de-test-suffisamment-long";
 
@@ -753,7 +699,7 @@ mod mtls_tests {
             .unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        tokio::spawn(serve_mtls(
+        tokio::spawn(siem_auth::serve::serve_mtls(
             listener,
             router(super::tests::state_allowing("127.0.0.1")),
             Arc::new(tls),

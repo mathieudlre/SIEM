@@ -10,7 +10,7 @@ publish.workspace = true
 [dependencies]
 siem-core.workspace = true
 siem-audit.workspace = true
-siem-auth = { workspace = true, features = ["nats", "users"] }
+siem-auth = { workspace = true, features = ["nats", "users", "serve"] }
 tokio.workspace = true
 futures.workspace = true
 async-nats.workspace = true
@@ -32,6 +32,7 @@ sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio
 [dev-dependencies]
 tower = { version = "0.5.3", features = ["util"] }
 http-body-util = "0.1.5"
+wiremock = "0.6.5"
 
 [lints]
 workspace = true

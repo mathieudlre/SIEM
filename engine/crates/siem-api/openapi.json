@@ -14,6 +14,7 @@
     },
     "parameters": {
       "AlertId": { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+      "ActionId": { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
       "Csrf": { "name": "X-SIEM-Request", "in": "header", "required": true, "schema": { "type": "string" } }
     },
     "schemas": {
@@ -98,6 +99,22 @@
     "/api/audit/verify": {
       "get": { "summary": "Vérifier la chaîne du journal d'audit (PostgreSQL)", "description": "Rôle minimal : admin.",
         "responses": { "200": { "description": "{ records, verified, head, intact, first_break }" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" } } }
+    },
+    "/api/actions": {
+      "get": { "summary": "Actions de réponse proposées par le SOAR (100 dernières)", "description": "Rôle minimal : viewer. Relayé vers l'API interne de siem-soar (TLS mutuel).",
+        "parameters": [{ "name": "status", "in": "query", "required": false, "schema": { "type": "string", "examples": ["pending_approval", "executed"] } }],
+        "responses": { "200": { "description": "Liste d'actions" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "502": { "description": "siem-soar injoignable" } } }
+    },
+    "/api/actions/{id}": {
+      "get": { "summary": "Détail d'une action de réponse", "description": "Rôle minimal : viewer.",
+        "parameters": [{ "$ref": "#/components/parameters/ActionId" }],
+        "responses": { "200": { "description": "Action, historique et approbations" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "404": { "description": "Action inconnue" } } }
+    },
+    "/api/actions/{id}/{verb}": {
+      "post": { "summary": "Approuver, refuser ou défaire une action de réponse", "description": "Rôle minimal : responder. Demande inscrite au journal d'audit AVANT l'appel au SOAR (503 sinon). Action sensible : deux comptes distincts.",
+        "parameters": [{ "$ref": "#/components/parameters/ActionId" }, { "name": "verb", "in": "path", "required": true, "schema": { "type": "string", "enum": ["approve", "reject", "rollback"] } }, { "$ref": "#/components/parameters/Csrf" }],
+        "responses": { "200": { "description": "Action après décision" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "description": "Action ou décision inconnue" }, "409": { "description": "Décision refusée par le SOAR (statut, expiration, quatre yeux)" }, "503": { "description": "Journal d'audit indisponible" } } }
     }
   }
 }

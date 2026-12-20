@@ -70,11 +70,11 @@ enum Command {
     Soar {
         #[command(subcommand)]
         action: SoarCommand,
-        /// Adresse de l'API de siem-soar.
+        /// Adresse de siem-api (les décisions passent par lui depuis le lot 6b).
         #[arg(
             long,
-            env = "SOAR_URL",
-            default_value = "http://127.0.0.1:9102",
+            env = "SIEM_API_URL",
+            default_value = "http://127.0.0.1:9104",
             global = true
         )]
         url: String,

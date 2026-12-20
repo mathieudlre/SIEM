@@ -75,6 +75,9 @@ issue vector client vector "clientAuth" "DNS:vector"
 issue engine client siem-engine "clientAuth" "DNS:siem-engine"
 issue notify client siem-notify "clientAuth" "DNS:siem-notify"
 issue soar client siem-soar "clientAuth" "DNS:siem-soar"
+# API interne du SOAR (cliente : siem-api) et écoute interne de siem-api (cliente : siem-soar), lot 6b
+issue soar server siem-soar "serverAuth" "DNS:siem-soar"
+issue api server siem-api "serverAuth" "DNS:siem-api"
 issue api client siem-api "clientAuth" "DNS:siem-api"
 
 cp "$D/public/ca.crt" "$D/opensearch/ca.crt"

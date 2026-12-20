@@ -1,8 +1,8 @@
 <!doctype html>
-<html lang="fr"><head><meta charset="utf-8"><title>SIEM lab — Triage des alertes</title>
+<html lang="fr"><head><meta charset="utf-8"><title>SIEM lab — Triage et réponse</title>
 <link rel="stylesheet" href="/static/app.css"><script src="/static/app.js" defer></script></head>
 <body>
-<header><h1>Triage des alertes</h1><div id="me"><span id="who"></span> <button id="out" type="button">Se déconnecter</button></div></header>
+<header><h1>Triage des alertes et réponse</h1><div id="me"><span id="who"></span> <button id="out" type="button">Se déconnecter</button></div></header>
 <nav>
   <label for="status">Statut</label>
   <select id="status">
@@ -16,4 +16,8 @@
 <table><thead><tr><th>Date</th><th>Niveau</th><th>Risque</th><th>Règle</th><th>Hôte / source</th><th>Statut</th><th>Assignée à</th><th>Actions</th></tr></thead>
 <tbody id="rows"></tbody></table>
 <section id="detail" hidden><h2>Détail</h2><pre id="doc"></pre></section>
+<h2>Actions de réponse (SOAR)</h2>
+<p class="note">Chaque décision est signée par votre compte et inscrite au journal d'audit. Une action sensible (isolement) exige deux personnes distinctes.</p>
+<table><thead><tr><th>Créée</th><th>Statut</th><th>Mode</th><th>Action</th><th>Cible</th><th>Playbook / alerte</th><th>Décision</th></tr></thead>
+<tbody id="actions"></tbody></table>
 </body></html>

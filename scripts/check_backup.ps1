@@ -64,5 +64,42 @@ Test-Step 'Nettoyage (copies et snapshot de test uniquement)' {
     "copies $prefix* et snapshot $snap supprimés"
 }
 
+# --- PostgreSQL (lot 6b) : pg_dump -> restauration dans une base de TEST -> comparaison
+$pgDb = 'siem_check_restore'
+function Invoke-PgSql($db, $sql) { (docker compose exec -T postgres psql -U postgres -d $db -At -c $sql 2>&1) -join ' ' }
+Test-Step 'Service pg-backup actif (sauvegarde quotidienne)' {
+    $state = docker inspect -f '{{.State.Status}}' siem-pg-backup 2>$null
+    if ($state -ne 'running') { throw "siem-pg-backup : $state" }
+    $last = docker logs siem-pg-backup 2>&1 | Select-String 'sauvegarde /backups' | Select-Object -Last 1
+    if (-not $last) { throw 'aucune sauvegarde réussie dans les logs du service' }
+    "dernière : $(($last.Line -replace '^\[pg-backup\] ', '').Trim())"
+}
+$pgCountSql = "SELECT (SELECT count(*) FROM alert_state) || '/' || (SELECT count(*) FROM audit_log) || '/' || coalesce((SELECT hash FROM audit_log ORDER BY seq DESC LIMIT 1), '-')"
+$pgBefore = Invoke-PgSql 'siem' $pgCountSql
+$pgDump = $null
+Test-Step 'Sauvegarde PostgreSQL de test (pg_dump)' {
+    $script:pgDump = & (Join-Path $PSScriptRoot 'backup_postgres.ps1') | Select-Object -Last 1
+    if ($script:pgDump -notmatch '^siem-\d{8}T\d{6}Z\.dump$') { throw "nom inattendu : $script:pgDump" }
+    $script:pgDump
+}
+Test-Step 'Restauration dans une autre base : mêmes alertes, même tête de chaîne d''audit' {
+    if (-not $pgDump) { throw 'pas de sauvegarde à restaurer' }
+    & (Join-Path $PSScriptRoot 'restore_postgres.ps1') -Dump $pgDump -Database $pgDb | Out-Null
+    $after = Invoke-PgSql $pgDb $pgCountSql
+    $b = $pgBefore -split '/'; $a = $after -split '/'
+    # des alertes ou des faits d'audit ont pu arriver entre le comptage et la sauvegarde
+    if ([int]$a[0] -lt [int]$b[0] -or [int]$a[1] -lt [int]$b[1]) { throw "avant : $pgBefore ; restauré : $after" }
+    # même nombre d'enregistrements : la tête de chaîne doit être identique
+    if ($a[1] -eq $b[1] -and $a[2] -ne $b[2]) { throw "tête de chaîne différente : $($b[2]) / $($a[2])" }
+    $trigger = Invoke-PgSql $pgDb "SELECT count(*) FROM pg_trigger WHERE tgname LIKE 'audit_log_%'"
+    if ([int]$trigger -lt 2) { throw "déclencheurs d'ajout seul absents de la copie ($trigger)" }
+    "$($a[0]) alerte(s), $($a[1]) enregistrement(s) d'audit, tête $($a[2].Substring(0, [Math]::Min(12, $a[2].Length))) ; déclencheurs d'ajout seul restaurés"
+}
+Test-Step 'Nettoyage PostgreSQL (base et sauvegarde de test uniquement)' {
+    docker compose exec -T postgres dropdb -U postgres --if-exists $pgDb 2>&1 | Out-Null
+    if ($pgDump) { docker compose exec -T pg-backup rm -f "/backups/$pgDump" 2>&1 | Out-Null }
+    "base $pgDb et $pgDump supprimées"
+}
+
 if ($fail) { Write-Host "`n$fail vérification(s) en échec" -ForegroundColor Red; exit 1 }
 Write-Host "`nSauvegardes : tout est OK" -ForegroundColor Green

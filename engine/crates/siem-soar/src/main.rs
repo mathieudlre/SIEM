@@ -39,13 +39,19 @@ fn secret(name: &str) -> Result<String> {
 }
 
 fn healthcheck() -> bool {
+    // l'API est en mTLS : la sonde interroge le port des métriques (HTTP local)
     use std::io::{Read, Write};
-    let addr: SocketAddr = ([127, 0, 0, 1], 9102).into();
+    let port: u16 = env_or("METRICS_ADDR", "0.0.0.0:9103")
+        .rsplit(':')
+        .next()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(9103);
+    let addr: SocketAddr = ([127, 0, 0, 1], port).into();
     let Ok(mut s) = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(2)) else {
         return false;
     };
     let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
-    if s.write_all(b"GET /health HTTP/1.0\r\n\r\n").is_err() {
+    if s.write_all(b"GET /metrics HTTP/1.0\r\n\r\n").is_err() {
         return false;
     }
     let mut buf = [0u8; 12];
@@ -113,17 +119,12 @@ async fn main() -> Result<()> {
         ca_file.as_deref(),
         env_or("OPENSEARCH_TLS_INSECURE", "false") == "true",
     )?;
-    // Journal d'audit chaîné (ADR-0008) : index siem-audit, droit create_doc seulement
-    let ca_pem = match &ca_file {
-        Some(p) => Some(std::fs::read(p).with_context(|| format!("lecture de {p}"))?),
-        None => None,
-    };
-    let audit = Arc::new(audit::AuditSink::Store(siem_audit::Store::new(
-        &os_url,
-        &os_user,
-        &os_password,
-        ca_pem.as_deref(),
-    )?));
+    // Journal d'audit chaîné (ADR-0008) : en base, via l'écoute interne de siem-api
+    let audit = Arc::new(audit::AuditSink::Remote {
+        client: siem_auth::serve::mtls_client_from_dir(std::path::Path::new(&tls_dir))
+            .context("client mTLS vers siem-api")?,
+        url: env_or("SIEM_API_INTERNAL_URL", "https://siem-api:9106"),
+    });
     let soar = Arc::new(soar::Soar {
         playbooks,
         max_mode,
@@ -138,23 +139,22 @@ async fn main() -> Result<()> {
     PrometheusBuilder::new()
         .with_http_listener(env_or("METRICS_ADDR", "0.0.0.0:9103").parse::<SocketAddr>()?)
         .install()?;
-    // Comptes nominatifs (ADR-0006) : relus quand le fichier change
-    let users_file = PathBuf::from(env_or("SIEM_USERS_FILE", "/run/secrets/siem_users"));
-    let auth = Arc::new(siem_auth::gate::Gate::new(siem_auth::gate::load_users(
-        &users_file,
-    )));
-    tokio::spawn(siem_auth::gate::watch_users(users_file, auth.clone()));
-    let api_state = api::ApiState {
-        soar: soar.clone(),
-        auth,
-    };
+    // API interne : HTTPS à TLS mutuel, seule l'identité siem-api est admise (lot 6b)
+    let api_tls = siem_auth::tls::server_config_from_files(
+        std::path::Path::new(&format!("{tls_dir}/ca.crt")),
+        std::path::Path::new(&format!("{tls_dir}/server.crt")),
+        std::path::Path::new(&format!("{tls_dir}/server.key")),
+    )
+    .context("configuration TLS de l'API")?;
+    let api_client = env_or("SOAR_API_CLIENT", "siem-api");
     let listener = tokio::net::TcpListener::bind(env_or("API_ADDR", "0.0.0.0:9102")).await?;
-    tokio::spawn(async move {
-        let app = api::router(api_state).into_make_service_with_connect_info::<SocketAddr>();
-        if let Err(e) = axum::serve(listener, app).await {
-            error!("API : {e}");
-        }
-    });
+    info!(client = %api_client, "API interne à l'écoute (HTTPS, certificat client obligatoire)");
+    tokio::spawn(siem_auth::serve::serve_mtls(
+        listener,
+        api::router(api::ApiState { soar: soar.clone() }),
+        Arc::new(api_tls),
+        api_client,
+    ));
 
     let (nats_opts, nats_tls) = siem_auth::nats::connect_options(
         "siem-soar",

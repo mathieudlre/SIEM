@@ -113,7 +113,7 @@ groups:
           severity: warning
         annotations:
           summary: "Action de réponse en échec ({{ $labels.playbook }})"
-          description: "Une action SOAR ou son retour arrière a échoué : vérifier l'état réel de l'hôte (http://localhost:9102)."
+          description: "Une action SOAR ou son retour arrière a échoué : vérifier l'état réel de l'hôte (http://localhost:9104)."
 
       - alert: SiemJournalAuditEnEchec
         expr: increase(siem_audit_write_errors_total[10m]) > 0
@@ -132,7 +132,10 @@ groups:
           description: "Le moteur a rejeté des événements sans les analyser (stream NATS DLQ, gardés 7 jours) : normalisation Vector cassée, ou injection d'événements malformés."
 
       - alert: SiemRecopieStatutEnEchec
-        expr: increase(siem_api_workflow_copy_errors_total[15m]) > 0
+        # Lot 6b : un échec ponctuel est repris par la resynchronisation (chaque minute) ;
+        # seul un retard qui dure est signalé.
+        expr: siem_api_workflow_unsynced > 0
+        for: 15m
         labels:
           severity: warning
         annotations:

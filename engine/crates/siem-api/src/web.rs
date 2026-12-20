@@ -41,9 +41,11 @@ pub struct AppState {
     pub db: PgPool,
     pub gate: Arc<Gate>,
     pub os: Arc<OpenSearch>,
+    /// API interne de siem-soar (TLS mutuel)
+    pub soar: Arc<crate::soar::SoarClient>,
 }
 
-fn error(code: StatusCode, msg: &str) -> Response {
+pub(crate) fn error(code: StatusCode, msg: &str) -> Response {
     (code, Json(json!({"error": msg}))).into_response()
 }
 
@@ -62,7 +64,7 @@ fn identify(st: &AppState, headers: &HeaderMap) -> Option<User> {
 }
 
 /// Fait isolé dans le journal d'audit ; un échec est compté et journalisé
-async fn audit(st: &AppState, entry: Entry) {
+pub(crate) async fn audit(st: &AppState, entry: Entry) {
     if let Err(e) = db::audit(&st.db, entry).await {
         counter!("siem_audit_write_errors_total").increment(1);
         error!("journal d'audit : {e:#}");
@@ -70,7 +72,7 @@ async fn audit(st: &AppState, entry: Entry) {
 }
 
 /// Utilisateur authentifié ayant au moins `role` ; sinon 401, ou 403 journalisé
-async fn require(
+pub(crate) async fn require(
     st: &AppState,
     headers: &HeaderMap,
     role: Role,
@@ -105,7 +107,7 @@ async fn require(
 }
 
 #[allow(clippy::result_large_err)]
-fn csrf(headers: &HeaderMap) -> Result<(), Response> {
+pub(crate) fn csrf(headers: &HeaderMap) -> Result<(), Response> {
     if headers.contains_key("x-siem-request") {
         Ok(())
     } else {
@@ -116,7 +118,7 @@ fn csrf(headers: &HeaderMap) -> Result<(), Response> {
     }
 }
 
-fn db_error(e: db::Error) -> Response {
+pub(crate) fn db_error(e: db::Error) -> Response {
     match e {
         db::Error::NotFound => error(StatusCode::NOT_FOUND, "alerte inconnue"),
         db::Error::Conflict(m) => error(StatusCode::CONFLICT, &m),
@@ -133,13 +135,48 @@ fn db_error(e: db::Error) -> Response {
 
 /// Recopie le statut dans OpenSearch, sans bloquer la réponse (PostgreSQL fait foi)
 fn copy_workflow(st: &AppState, s: &AlertState) {
-    let (os, s) = (st.os.clone(), s.clone());
-    tokio::spawn(async move {
-        if let Err(e) = os.copy_workflow(&s).await {
+    let (os, db, s) = (st.os.clone(), st.db.clone(), s.clone());
+    tokio::spawn(async move { sync_one(&os, &db, &s).await });
+}
+
+/// Recopie une alerte puis note la version recopiée ; un échec sera repris par
+/// la tâche de resynchronisation ([`resync`]).
+pub async fn sync_one(os: &OpenSearch, db: &PgPool, s: &AlertState) -> bool {
+    match os.copy_workflow(s).await {
+        Ok(()) => {
+            if let Err(e) = db::mark_synced(db, s.alert_id, s.version).await {
+                warn!(alert = %s.alert_id, "suivi de la recopie : {e:#}");
+            }
+            true
+        }
+        Err(e) => {
             counter!("siem_api_workflow_copy_errors_total").increment(1);
             warn!(alert = %s.alert_id, "recopie du statut dans OpenSearch : {e:#}");
+            false
         }
-    });
+    }
+}
+
+/// Resynchronisation périodique : reprend les recopies en échec (OpenSearch
+/// indisponible, redémarrage pendant la recopie) et publie le retard restant.
+pub async fn resync(os: Arc<OpenSearch>, db: PgPool, every: std::time::Duration) {
+    let mut tick = tokio::time::interval(every);
+    loop {
+        tick.tick().await;
+        match db::unsynced(&db, 100).await {
+            Ok(list) => {
+                for s in &list {
+                    if !sync_one(&os, &db, s).await {
+                        break; // OpenSearch indisponible : inutile d'insister ce tour-ci
+                    }
+                }
+            }
+            Err(e) => warn!("resynchronisation : {e:#}"),
+        }
+        if let Ok(n) = db::unsynced_count(&db).await {
+            metrics::gauge!("siem_api_workflow_unsynced").set(n as f64);
+        }
+    }
 }
 
 // --- Alertes ---------------------------------------------------------------------
@@ -459,6 +496,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/alerts/{id}/assign", post(assign))
         .route("/api/search", get(search))
         .route("/api/audit/verify", get(audit_verify))
+        .route("/api/actions", get(crate::soar::list))
+        .route("/api/actions/{id}", get(crate::soar::show))
+        .route("/api/actions/{id}/{verb}", post(crate::soar::decide))
         .layer(axum::middleware::from_fn(security_headers))
         .with_state(state)
 }
@@ -496,6 +536,13 @@ mod tests {
     /// OpenSearch injoignable : les routes doivent fonctionner « au mieux » sans lui
     fn os() -> Arc<OpenSearch> {
         Arc::new(OpenSearch::new("http://127.0.0.1:9", "u", "p", None).unwrap())
+    }
+
+    fn soar_client() -> Arc<crate::soar::SoarClient> {
+        Arc::new(crate::soar::SoarClient::new(
+            reqwest::Client::new(),
+            "http://127.0.0.1:9",
+        ))
     }
 
     async fn send(st: &AppState, req: Request<Body>) -> (StatusCode, HeaderMap, Value) {
@@ -541,12 +588,15 @@ mod tests {
             db: pool,
             gate: gate().0,
             os: os(),
+            soar: soar_client(),
         };
         let spec: Value = serde_json::from_str(OPENAPI).unwrap();
         let mut checked = 0;
         for (path, ops) in spec["paths"].as_object().unwrap() {
             for method in ops.as_object().unwrap().keys() {
-                let mut uri = path.replace("{id}", "6f1c7c3e-0000-5000-8000-000000000009");
+                let mut uri = path
+                    .replace("{id}", "6f1c7c3e-0000-5000-8000-000000000009")
+                    .replace("{verb}", "approve");
                 // paramètres obligatoires : sinon la requête est refusée (400) avant
                 // même le contrôle d'identité
                 if path == "/api/search" {
@@ -561,7 +611,7 @@ mod tests {
                 checked += 1;
             }
         }
-        assert!(checked >= 7, "{checked} opérations");
+        assert!(checked >= 10, "{checked} opérations");
         let (s, _, _) = send(&st, req("GET", "/api/inexistant", None, None)).await;
         assert_eq!(s, StatusCode::NOT_FOUND);
     }
@@ -575,6 +625,7 @@ mod tests {
             db: pool,
             gate: gate().0,
             os: os(),
+            soar: soar_client(),
         };
         let (s, h, _) = send(&st, req("GET", "/", None, None)).await;
         assert_eq!(s, StatusCode::SEE_OTHER);
@@ -605,6 +656,7 @@ mod tests {
             db: db.pool.clone(),
             gate,
             os: os(),
+            soar: soar_client(),
         };
         let a = alert("6f1c7c3e-0000-5000-8000-000000000010");
         db::insert_alert(&db.pool, &a).await.unwrap();
@@ -733,6 +785,122 @@ mod tests {
         )
         .await;
         assert_eq!(s, StatusCode::BAD_REQUEST);
+        db.drop().await;
+    }
+
+    /// Décision SOAR : 403 pour un analyste ; pour un responder, la DEMANDE est
+    /// journalisée avant l'appel, l'identité transmise au SOAR est celle du compte,
+    /// et le refus du SOAR (409) est relayé et journalisé.
+    #[tokio::test]
+    async fn soar_decisions_are_audited_and_carry_the_account_name() {
+        use wiremock::matchers::{body_json, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let Some(db) = TestDb::new().await else {
+            return;
+        };
+        let soar = MockServer::start().await;
+        let id = "2f1c9e2a-0b7e-4c1e-9b1a-1f2e3d4c5b6a";
+        Mock::given(method("POST"))
+            .and(path(format!("/v1/actions/{id}/approve")))
+            .and(body_json(json!({"actor": "ada"})))
+            .respond_with(
+                ResponseTemplate::new(409)
+                    .set_body_json(json!({"error": "ada a déjà approuvé cette action"})),
+            )
+            .expect(1)
+            .mount(&soar)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/actions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([{"id": id}])))
+            .mount(&soar)
+            .await;
+        let (gate, t) = gate();
+        let st = AppState {
+            db: db.pool.clone(),
+            gate,
+            os: os(),
+            soar: Arc::new(crate::soar::SoarClient::new(
+                reqwest::Client::new(),
+                &soar.uri(),
+            )),
+        };
+        let uri = format!("/api/actions/{id}/approve");
+        // lecture : viewer suffit
+        let (s, _, list) = send(&st, req("GET", "/api/actions", Some(&t["victor"]), None)).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(list[0]["id"], id);
+        // analyst : rôle insuffisant, rien n'est transmis au SOAR
+        let (s, _, _) = send(&st, req("POST", &uri, Some(&t["ana"]), None)).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        // identifiant piégé : refusé avant tout appel
+        let (s, _, _) = send(
+            &st,
+            req(
+                "POST",
+                "/api/actions/..%2F_cluster/approve",
+                Some(&t["ada"]),
+                None,
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        // admin (>= responder) : transmis avec son nom, refus du SOAR relayé
+        let (s, _, b) = send(&st, req("POST", &uri, Some(&t["ada"]), None)).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{b}");
+        let docs = db::audit_docs(&db.pool).await.unwrap();
+        let actions: Vec<(&str, &str, &str)> = docs
+            .iter()
+            .map(|d| {
+                (
+                    d["actor"].as_str().unwrap(),
+                    d["action"].as_str().unwrap(),
+                    d["outcome"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert!(actions.contains(&("ana", "authz.denied", "denied")));
+        let req_pos = actions
+            .iter()
+            .position(|a| *a == ("ada", "soar.approve.request", "success"))
+            .expect("demande journalisée");
+        let res_pos = actions
+            .iter()
+            .position(|a| *a == ("ada", "soar.approve", "failure"))
+            .expect("résultat journalisé");
+        assert!(req_pos < res_pos);
+        assert!(siem_audit::verify(&docs).first_break.is_none());
+        db.drop().await;
+    }
+
+    /// Écoute interne : un fait du SOAR est chaîné sous l'acteur siem-soar
+    #[tokio::test]
+    async fn internal_audit_endpoint_chains_soar_facts() {
+        let Some(db) = TestDb::new().await else {
+            return;
+        };
+        let app = crate::internal::router(db.pool.clone());
+        let post = |v: Value| {
+            Request::post("/internal/audit")
+                .header("content-type", "application/json")
+                .body(Body::from(v.to_string()))
+                .unwrap()
+        };
+        let ok = app
+            .clone()
+            .oneshot(post(json!({"action": "soar.proposed", "outcome": "success", "object_type": "soar_action", "object_id": "a1"})))
+            .await
+            .unwrap();
+        assert_eq!(ok.status(), StatusCode::CREATED);
+        let refused = app
+            .oneshot(post(json!({"action": "alert.transition", "outcome": "success", "object_type": "soar_action", "object_id": "a1"})))
+            .await
+            .unwrap();
+        assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let docs = db::audit_docs(&db.pool).await.unwrap();
+        assert_eq!(docs.len(), 1);
+        assert_eq!(docs[0]["actor"], "siem-soar");
+        assert_eq!(docs[0]["actor_type"], "service");
         db.drop().await;
     }
 }

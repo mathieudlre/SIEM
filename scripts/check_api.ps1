@@ -122,10 +122,22 @@ try {
         if ($bad.code -ne 400) { throw "30 jours : HTTP $($bad.code)" }
         "$($r.body.total) alerte(s) CloudTrail ; fenêtre de 30 jours refusée (400)"
     }
+    Test-Step 'Recopie dans OpenSearch suivie en base : aucun retard (lot 6b)' {
+        # Recopie immédiate après chaque changement, reprise chaque minute en cas d'échec
+        $deadline = (Get-Date).AddSeconds(90)
+        do {
+            $late = (docker compose exec -T postgres psql -U postgres -d siem -At -c 'SELECT count(*) FROM alert_state WHERE os_synced_version < version' 2>$null | Select-Object -Last 1)
+            if ([int]$late -eq 0) { break }
+            Start-Sleep -Seconds 10
+        } while ((Get-Date) -lt $deadline)
+        if ([int]$late -ne 0) { throw "$late alerte(s) en retard de recopie après 90 s" }
+        $gauge = ((Invoke-WebRequest -UseBasicParsing http://localhost:9090/api/v1/query?query=siem_api_workflow_unsynced).Content | ConvertFrom-Json).data.result
+        "0 alerte en retard ; jauge Prometheus siem_api_workflow_unsynced = $(if ($gauge) { $gauge[0].value[1] } else { 'pas encore publiée' })"
+    }
 }
 finally { Remove-CheckUsers }
 
 Write-Host ''
 Write-Host "Interface de triage : $Api (compte nominatif, rôle analyst pour trier)"
-if ($fail -eq 0) { Write-Host 'Plan de contrôle (lot 6a) : tout est OK' -ForegroundColor Green; exit 0 }
+if ($fail -eq 0) { Write-Host 'Plan de contrôle (lots 6a, 6b) : tout est OK' -ForegroundColor Green; exit 0 }
 Write-Host "$fail vérification(s) en échec" -ForegroundColor Red; exit 1

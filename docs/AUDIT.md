@@ -159,6 +159,7 @@ Gravité : **Critique / Élevée / Moyenne / Faible**, évaluée **dans le modè
 - `siem_soar` a `crud` sur `siem-soar-actions` (`init.sh`, `writer_role`). Le service qui agit peut donc réécrire l'historique de ses propres actions. Le journal d'audit OpenSearch est actif (`plugins.security.audit.type: internal_opensearch`) mais stocké dans le même cluster, effaçable par `admin`.
 - **Piste :** journal append-only (index en `create` seulement + chaînage de hachés), export périodique vers un stockage séparé. P0-5.
 - **Statut (lot 4, 2026-12-17) :** partiellement traité. Journal `siem-audit` chaîné par SHA-256, vérifiable (`siemctl audit verify`) ; le SOAR ne peut ni le supprimer ni le modifier par `_update`. Un écrasement complet reste possible (pas de droit « création seule » dans OpenSearch) mais est détecté. `siem-soar-actions` reste modifiable par le SOAR : c'est la vue « état courant », le journal chaîné fait foi (DEBT-15).
+- **Statut (lot 6b, 2026-12-20) :** traité pour le journal d'audit. Une seule chaîne en service, dans PostgreSQL (déclencheurs refusant `UPDATE`, `DELETE`, `TRUNCATE`) ; le SOAR y écrit seulement par l'écoute interne de `siem-api`, sous son propre nom, et n'a plus aucun droit sur `siem-audit`, figé. Reste : ancre de la tête hors de la base (DEBT-15).
 
 #### SEC-07 — Intégrité et conservation du brut · Moyenne · [V]
 

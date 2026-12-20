@@ -9,7 +9,9 @@
 
 mod db;
 mod ingest;
+mod internal;
 mod search;
+mod soar;
 mod web;
 mod workflow;
 
@@ -121,7 +123,41 @@ async fn main() -> Result<()> {
     let consumer = ingest::consumer(&async_nats::jetstream::new(client)).await?;
     tokio::spawn(ingest::run(consumer, pool.clone()));
 
-    let state = web::AppState { db: pool, gate, os };
+    // Recopies du statut en échec : reprises chaque minute (lot 6b)
+    tokio::spawn(web::resync(
+        os.clone(),
+        pool.clone(),
+        Duration::from_secs(60),
+    ));
+
+    // TLS mutuel interne (ADR-0007) : client vers siem-soar, écoute pour siem-soar
+    let tls_dir = PathBuf::from(env_or("API_TLS_DIR", "/etc/siem/tls"));
+    let soar = Arc::new(soar::SoarClient::new(
+        siem_auth::serve::mtls_client_from_dir(&tls_dir).context("client mTLS vers siem-soar")?,
+        &env_or("SOAR_URL", "https://siem-soar:9102"),
+    ));
+    let internal_tls = siem_auth::tls::server_config_from_files(
+        &tls_dir.join("ca.crt"),
+        &tls_dir.join("server.crt"),
+        &tls_dir.join("server.key"),
+    )
+    .context("configuration TLS de l'écoute interne")?;
+    let internal_client = env_or("INTERNAL_CLIENT", "siem-soar");
+    let internal = tokio::net::TcpListener::bind(env_or("INTERNAL_ADDR", "0.0.0.0:9106")).await?;
+    info!(client = %internal_client, "écoute interne (HTTPS, certificat client obligatoire)");
+    tokio::spawn(siem_auth::serve::serve_mtls(
+        internal,
+        internal::router(pool.clone()),
+        Arc::new(internal_tls),
+        internal_client,
+    ));
+
+    let state = web::AppState {
+        db: pool,
+        gate,
+        os,
+        soar,
+    };
     let listener = tokio::net::TcpListener::bind(env_or("API_ADDR", "0.0.0.0:9104")).await?;
     info!("siem-api à l'écoute");
     let app = web::router(state).into_make_service_with_connect_info::<SocketAddr>();

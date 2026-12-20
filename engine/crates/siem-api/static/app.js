@@ -78,14 +78,50 @@ async function load() {
   }
 }
 
+// --- Actions de réponse (SOAR), relayées par siem-api ---
+const canDecide = () => ['responder', 'admin'].includes(me.role);
+
+async function decide(a, verb) {
+  try { await api('/api/actions/' + encodeURIComponent(a.id) + '/' + verb, 'POST'); $('msg').textContent = ''; }
+  catch (e) { $('msg').textContent = e.message; }
+  loadActions();
+}
+
+async function loadActions() {
+  let list;
+  try { list = await api('/api/actions'); } catch (e) { $('msg').textContent = e.message; return; }
+  const rows = $('actions'); rows.replaceChildren();
+  for (const a of list) {
+    const tr = document.createElement('tr');
+    cell(tr, new Date(a['@timestamp']).toLocaleString());
+    const need = a.required_approvals || 1, got = (a.approvals || []).length;
+    const count = need > 1 && (a.status === 'pending_approval' || got > 0) ? ' (' + got + '/' + need + ' approbations)' : '';
+    cell(tr, a.status + count, a.status);
+    cell(tr, a.mode);
+    cell(tr, a.action && a.action.type);
+    cell(tr, a.action && a.action.target);
+    const last = (a.history || []).at(-1) || {};
+    cell(tr, (a.playbook || {}).name + ' — ' + (a.alert || {}).rule + (last.detail ? ' · ' + last.detail : ''));
+    const td = cell(tr, '');
+    if (canDecide() && a.status === 'pending_approval') {
+      button(td, 'Approuver', () => decide(a, 'approve'));
+      button(td, 'Refuser', () => decide(a, 'reject'));
+    }
+    if (canDecide() && (a.status === 'executed' || a.status === 'rollback_failed')) {
+      button(td, 'Retour arrière', () => decide(a, 'rollback'));
+    }
+    rows.appendChild(tr);
+  }
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
   $('out').addEventListener('click', async () => {
     await fetch('/logout', { method: 'POST', headers: { 'X-SIEM-Request': '1' }, credentials: 'same-origin' });
     location.href = '/login';
   });
-  $('reload').addEventListener('click', load);
+  $('reload').addEventListener('click', () => { load(); loadActions(); });
   $('status').addEventListener('change', load);
   try { me = await api('/api/whoami'); $('who').textContent = me.name + ' (' + me.role + ')'; } catch (e) { return; }
-  load();
-  setInterval(load, 15000);
+  load(); loadActions();
+  setInterval(() => { load(); loadActions(); }, 15000);
 });
