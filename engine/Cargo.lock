@@ -1747,15 +1747,12 @@ dependencies = [
  "anyhow",
  "axum",
  "http-body-util",
- "hyper",
- "hyper-util",
  "rcgen",
  "reqwest",
  "serde",
  "serde_json",
  "siem-auth",
  "tokio",
- "tokio-rustls",
  "tower",
  "tracing",
  "tracing-subscriber",
@@ -3152,6 +3149,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "wiremock",
 ]
 
 [[package]]
@@ -3188,9 +3186,13 @@ dependencies = [
  "anyhow",
  "argon2",
  "async-nats",
+ "axum",
  "base64 0.22.1",
  "getrandom 0.3.4",
+ "hyper",
+ "hyper-util",
  "rcgen",
+ "reqwest",
  "rustls",
  "rustls-webpki",
  "serde",
@@ -3199,6 +3201,7 @@ dependencies = [
  "subtle",
  "tokio",
  "tokio-rustls",
+ "tower",
  "tracing",
 ]
 

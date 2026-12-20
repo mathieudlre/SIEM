@@ -6,6 +6,7 @@
 #   ./scripts/backup.ps1                 crée un snapshot « manuel-<date> » et attend la fin
 #   ./scripts/backup.ps1 -Name avant-maj crée le snapshot « avant-maj »
 #   ./scripts/backup.ps1 -List           liste les snapshots du dépôt
+# Crée aussi une sauvegarde PostgreSQL (scripts/backup_postgres.ps1, lot 6b).
 param(
     [string]$Name = ('manuel-' + (Get-Date).ToUniversalTime().ToString('yyyy.MM.dd-HH.mm.ss')),
     [switch]$List
@@ -39,3 +40,6 @@ Assert-SiemOk $r "snapshot $Name"
 $s = $r.Body.snapshot
 if ($s.state -ne 'SUCCESS' -or $s.shards.failed -gt 0) { throw "snapshot $Name : état $($s.state), $($s.shards.failed) shard(s) en échec" }
 Write-Host "Snapshot $Name : SUCCESS, $(@($s.indices).Count) index, $($s.shards.successful) shard(s)" -ForegroundColor Green
+
+# Lot 6b : la base PostgreSQL (triage, journal d'audit) est sauvegardée en même temps
+& (Join-Path $PSScriptRoot 'backup_postgres.ps1') | Out-Null

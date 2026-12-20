@@ -60,7 +60,7 @@ pub fn add(path: &Path, name: &str, role: &str, with_token: bool) -> Result<()> 
     file.users.push(entry);
     write(path, &file)?;
     eprintln!(
-        "compte {name} ({}) {} ; siem-soar le prend en compte sous 10 s",
+        "compte {name} ({}) {} ; siem-api le prend en compte sous 10 s",
         role.as_str(),
         if replaced { "remplacé" } else { "créé" }
     );

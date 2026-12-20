@@ -319,6 +319,43 @@ pub async fn assign(
     Ok(updated)
 }
 
+// --- Recopie du statut dans OpenSearch (lot 6b) ---------------------------------
+
+/// Note qu'OpenSearch porte au moins la version `version` de l'alerte
+pub async fn mark_synced(pool: &PgPool, id: Uuid, version: i32) -> Result<()> {
+    sqlx::query(
+        "UPDATE alert_state SET os_synced_version = $2 \
+         WHERE alert_id = $1 AND os_synced_version < $2",
+    )
+    .bind(id)
+    .bind(version)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Alertes dont la dernière version n'a pas été recopiée (les plus anciennes d'abord)
+pub async fn unsynced(pool: &PgPool, limit: i64) -> Result<Vec<AlertState>> {
+    let rows = sqlx::query(concat!(
+        "SELECT ",
+        columns!(),
+        " FROM alert_state WHERE os_synced_version < version ORDER BY updated_at LIMIT $1"
+    ))
+    .bind(limit.clamp(1, 500))
+    .fetch_all(pool)
+    .await?;
+    rows.iter().map(row_to_state).collect()
+}
+
+/// Nombre d'alertes en retard de recopie
+pub async fn unsynced_count(pool: &PgPool) -> Result<i64> {
+    Ok(
+        sqlx::query_scalar("SELECT count(*) FROM alert_state WHERE os_synced_version < version")
+            .fetch_one(pool)
+            .await?,
+    )
+}
+
 #[cfg(test)]
 pub mod tests {
     //! Tests d'intégration sur une base PostgreSQL ÉPHÉMÈRE (créée puis supprimée
@@ -517,6 +554,35 @@ pub mod tests {
             assert!(err.contains("ajout seul"), "{sql} : {err}");
         }
         assert_eq!(audit_docs(&db.pool).await.unwrap()[0]["actor"], "alice");
+        db.drop().await;
+    }
+
+    #[tokio::test]
+    async fn untriaged_alerts_need_no_copy_and_triaged_ones_wait_for_it() {
+        let Some(db) = TestDb::new().await else {
+            return;
+        };
+        let a = alert("6f1c7c3e-0000-5000-8000-000000000009");
+        insert_alert(&db.pool, &a).await.unwrap();
+        let id = Uuid::parse_str(&a.event.id).unwrap();
+        // reçue, jamais triée : rien à recopier
+        assert_eq!(unsynced_count(&db.pool).await.unwrap(), 0);
+        transition(&db.pool, id, "alice", Status::Acknowledged, None, 1)
+            .await
+            .unwrap();
+        let s = assign(&db.pool, id, "alice", Some("alice"), 2)
+            .await
+            .unwrap();
+        assert_eq!(unsynced_count(&db.pool).await.unwrap(), 1);
+        assert_eq!(unsynced(&db.pool, 10).await.unwrap()[0].version, 3);
+        // une recopie ancienne (version 2) arrivée en retard ne suffit pas
+        mark_synced(&db.pool, id, 2).await.unwrap();
+        assert_eq!(unsynced_count(&db.pool).await.unwrap(), 1);
+        mark_synced(&db.pool, id, s.version).await.unwrap();
+        assert_eq!(unsynced_count(&db.pool).await.unwrap(), 0);
+        // et ne revient pas en arrière
+        mark_synced(&db.pool, id, 2).await.unwrap();
+        assert_eq!(unsynced_count(&db.pool).await.unwrap(), 0);
         db.drop().await;
     }
 }

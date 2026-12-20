@@ -147,7 +147,7 @@ tests:
           - exp_labels: {severity: warning, playbook: isolate-host-c2}
             exp_annotations:
               summary: "Action de réponse en échec (isolate-host-c2)"
-              description: "Une action SOAR ou son retour arrière a échoué : vérifier l'état réel de l'hôte (http://localhost:9102)."
+              description: "Une action SOAR ou son retour arrière a échoué : vérifier l'état réel de l'hôte (http://localhost:9104)."
 
   - interval: 1m
     input_series:
@@ -183,13 +183,14 @@ tests:
 
   - interval: 1m
     input_series:
-      - series: 'siem_api_workflow_copy_errors_total{job="siem-api", instance="siem-api:9105"}'
-        values: '0x5 2x5'
+      - series: 'siem_api_workflow_unsynced{job="siem-api", instance="siem-api:9105"}'
+        # retard résorbé en 5 min (resynchronisation), puis retard durable
+        values: '0 3 3 3 3 0 0 2x25'
     alert_rule_test:
-      - eval_time: 4m
+      - eval_time: 10m
         alertname: SiemRecopieStatutEnEchec
         exp_alerts: []
-      - eval_time: 7m
+      - eval_time: 25m
         alertname: SiemRecopieStatutEnEchec
         exp_alerts:
           - exp_labels: {severity: warning, job: siem-api, instance: "siem-api:9105"}

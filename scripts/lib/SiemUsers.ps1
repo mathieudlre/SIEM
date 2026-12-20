@@ -21,8 +21,9 @@ function Remove-CheckUsers {
     $script:checkUsers = @()
 }
 
-# Attend que siem-soar ait relu le fichier d'utilisateurs (toutes les 10 s)
-function Wait-SoarUser([string]$Token, [string]$BaseUrl = 'http://localhost:9102') {
+# Attend que siem-api ait relu le fichier d'utilisateurs (toutes les 10 s). Depuis le
+# lot 6b, siem-api est le seul service qui authentifie les analystes.
+function Wait-SoarUser([string]$Token, [string]$BaseUrl = 'http://localhost:9104') {
     $deadline = (Get-Date).AddSeconds(30)
     do {
         try {

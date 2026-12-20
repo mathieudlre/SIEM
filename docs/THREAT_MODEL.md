@@ -130,6 +130,8 @@ Colonnes : menace, protection **existante** (vérifiée), **manque** et lot qui 
 | D | Isolation d'un hôte par erreur | Mode plafonné, approbation, rollback, canal de gestion préservé | Quatre yeux pour `isolate_host` (lot 4) |
 | E | Jeton SOAR unique = tous les droits | — | RBAC (lot 4) |
 | E | Agent exploité pour exécuter du code | Commandes fixes, arguments validés, sans shell | — |
+| S | Ordre envoyé directement au SOAR depuis le réseau du lab (contournement de `siem-api`) | Lot 6b : API du SOAR en mTLS, identité `siem-api` seule admise, port non publié (vérifié depuis `attacker`) | — |
+| R | Fait du SOAR journalisé sous le nom d'un analyste | Lot 6b : `siem-api` impose l'acteur `siem-soar` et le domaine `soar.*` sur l'écoute interne | — |
 
 ### 4.6 API, interface et stockage (F7)
 
@@ -137,11 +139,11 @@ Colonnes : menace, protection **existante** (vérifiée), **manque** et lot qui 
 |---|---|---|---|
 | S | Vol de session, force brute | Jeton ≥ 16 caractères | Argon2id, limitation des essais, cookies `HttpOnly` / `SameSite=Strict` (lot 4) |
 | T | Transitions concurrentes incohérentes | — | Contrôle optimiste (`version`) (lot 6) |
-| R | Journal SOAR réécrit par le service | Journal d'audit OpenSearch | Ajout seul + chaînage (lot 4) |
+| R | Journal SOAR réécrit par le service | Journal unique en base, déclencheurs d'ajout seul (lots 6a, 6b) ; historique OpenSearch figé | Ancre de la tête hors de la base (DEBT-15) |
 | I | XSS stocké via un champ de log | `textContent`, test qui interdit `innerHTML` | Même règle + CSP stricte pour `siem-api` (lot 6) |
 | I | Requête de recherche qui exfiltre tout | — | Requêtes paramétrées et bornées (lot 6) |
 | D | Requête coûteuse sur OpenSearch | — | Délai et taille de résultat maximaux (lot 6) |
-| D | Perte de données | ISM (rétention) | Snapshots (lot 2), `pg_dump` (lot 6), test de restauration |
+| D | Perte de données | ISM (rétention), snapshots (lot 2), `pg_dump` quotidien (lot 6b), restaurations testées (`check_backup.ps1`) | Copie hors du poste (manuelle) |
 | E | Compte `admin` OpenSearch partagé | Comptes de service limités | Comptes nominatifs, rôles `soc_*` (lot 4) |
 
 ### 4.7 IA (F8) — menaces spécifiques

@@ -32,3 +32,8 @@ Test : modifier un enregistrement à la main → `audit verify` signale la ruptu
 - Table `audit_log` dans PostgreSQL : un déclencheur refuse `UPDATE`, `DELETE` et `TRUNCATE` pour tout compte ; `siem_api` n'a que `SELECT` et `INSERT` (vérifié sur le lab). L'interdiction de réécrire, impossible dans OpenSearch (DEBT-15), est donc garantie par la base pour ce qu'écrit `siem-api`.
 - Chaque changement d'état et son enregistrement d'audit sont écrits dans la **même transaction**.
 - Les décisions SOAR restent dans l'index `siem-audit` jusqu'au lot 6b. Il y a donc deux chaînes, chacune vérifiable : `siemctl audit verify` pour OpenSearch, `GET /api/audit/verify` pour PostgreSQL.
+
+## Journal unique en base (lot 6b, 2026-12-20)
+- Les décisions SOAR sont journalisées par `siem-api` (demande avant d'agir, puis résultat) et les faits de service du SOAR arrivent par l'écoute interne mTLS de `siem-api`. Il n'y a plus qu'**une** chaîne en service, dans `audit_log`.
+- Le compte OpenSearch `siem-soar` perd tout droit d'écriture sur `siem-audit` : l'index (lots 4 à 6a) est figé et reste vérifiable par `siemctl audit verify`. L'écrasement possible signalé au lot 4 (DEBT-15) n'existe donc plus pour aucun compte de service.
+- Reste ouvert : l'ancre de la tête de chaîne hors de la base. La sauvegarde quotidienne (`pg_dump`) en conserve une copie datée, sur le même disque.

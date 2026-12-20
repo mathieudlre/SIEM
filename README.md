@@ -28,6 +28,7 @@ La suite est organisée en **lots** (audit, architecture cible et roadmap dans [
 | 4 | Comptes nominatifs (Argon2id, sessions, verrouillage), rôles, quatre yeux pour l'isolement, journal d'audit chaîné vérifiable, comptes analystes OpenSearch | ✅ |
 | 5 | Qualité d'ingestion : brut conservé (`event.original`), empreinte d'identité et déduplication (Vector, NATS, OpenSearch), validation stricte dans le moteur et file des invalides (DLQ) | ✅ |
 | 6a | Plan de contrôle : PostgreSQL, service `siem-api` (triage des alertes, verdicts, assignation, recherche bornée, contrat OpenAPI), journal d'audit en base en ajout seul, interface sans script en ligne | ✅ |
+| 6b | Décisions SOAR via `siem-api` (API du SOAR fermée à tout autre client par TLS mutuel, page :9102 retirée), journal d'audit unique en base, sauvegarde `pg_dump` quotidienne testée, resynchronisation du statut dans OpenSearch | ✅ |
 
 ## Architecture
 
@@ -51,9 +52,11 @@ flowchart LR
   NATS -->|alerts.*| NT[siem-notify<br/>regroupement]
   NT --> D[Discord / email]
   NATS -->|alerts.*| S[siem-soar<br/>playbooks · modes · journal]
-  A[Analyste<br/>page :9102 · siemctl] -->|approuve · refuse · défait| S
+  A[Analyste<br/>siem-api :9104 · siemctl] -->|approuve · refuse · défait| API[siem-api<br/>comptes · rôles · audit en base]
+  API -->|mTLS| S
+  S -->|faits de service, mTLS| API
   S -->|journal des actions| OS
-  S -->|HTTP + jeton| AG[lab-agent sur la victime<br/>blocage IP · comptes · quarantaine]
+  S -->|mTLS + jeton| AG[lab-agent sur la victime<br/>blocage IP · comptes · quarantaine]
   AG -.->|nftables · usermod| L
   E -->|/metrics| P[Prometheus]
   OS --> OSD[OpenSearch Dashboards]
@@ -121,8 +124,7 @@ Au bout d'environ une minute, les trois services doivent être à l'état `healt
 | Emails d'alerte (Mailpit) | http://localhost:8025 | — |
 | Métriques des notifications | http://localhost:9101/metrics | — |
 | Métriques du moteur | http://localhost:9100/metrics | — |
-| Validation des actions SOAR | http://localhost:9102 | compte nominatif (`siemctl user add`, voir docs/SOAR.md) |
-| Triage des alertes (siem-api) | http://localhost:9104 | compte nominatif (rôle `analyst` pour trier, voir docs/API.md) |
+| Triage des alertes et validation des actions SOAR (siem-api) | http://localhost:9104 | compte nominatif (`analyst` pour trier, `responder` pour décider ; voir docs/API.md) |
 
 Vérification rapide de l'état du cluster :
 
@@ -519,7 +521,7 @@ Créer un compte, depuis le dossier `engine` (mot de passe demandé sans écho, 
 cargo run -q -p siemctl -- user add alice --role responder
 ```
 
-- **Dans le navigateur** : http://localhost:9102, page de connexion, puis boutons *Approuver*, *Refuser* ou *Retour arrière* selon le statut et le rôle. Un `viewer` voit les actions sans pouvoir décider.
+- **Dans le navigateur** : http://localhost:9104 (siem-api, section « Actions de réponse »), page de connexion, puis boutons *Approuver*, *Refuser* ou *Retour arrière* selon le statut et le rôle. Un `viewer` voit les actions sans pouvoir décider.
 - **En ligne de commande**, avec le jeton personnel :
 
 ```powershell
@@ -581,19 +583,20 @@ Une **nouvelle sorte d'action** demande deux modifications : l'agent (`engine/cr
 
 ## Triage des alertes (siem-api)
 
-Le service `siem-api` (http://localhost:9104) tient l'**état de travail** de chaque alerte dans PostgreSQL : statut (`new`, `acknowledged`, `in_progress`, `closed`), verdict à la clôture (`true_positive`, `false_positive`, `benign`) et assignation. Les alertes y arrivent seules, depuis NATS. Les comptes sont les mêmes que pour le SOAR ; il faut le rôle `analyst` pour trier, et un `viewer` ne fait que lire.
+Le service `siem-api` (http://localhost:9104) tient l'**état de travail** de chaque alerte dans PostgreSQL : statut (`new`, `acknowledged`, `in_progress`, `closed`), verdict à la clôture (`true_positive`, `false_positive`, `benign`) et assignation. Les alertes y arrivent seules, depuis NATS. Il faut le rôle `analyst` pour trier, `responder` pour décider des actions de réponse ; un `viewer` ne fait que lire.
 
 - Deux analystes qui modifient la même alerte en même temps : la seconde demande reçoit 409 (« modifiée entre-temps ») au lieu d'écraser la première.
 - Chaque changement est inscrit dans un journal d'audit chaîné **en base**, dans la même transaction. La base refuse toute modification ou suppression du journal.
-- Le statut est recopié dans le document d'alerte (`siem.workflow.*`), pour filtrer dans les dashboards.
+- Le statut est recopié dans le document d'alerte (`siem.workflow.*`), pour filtrer dans les dashboards. Une recopie en échec est reprise chaque minute ; l'alerte `SiemRecopieStatutEnEchec` signale un retard qui dure.
+- **Actions de réponse (lot 6b)** : la même page liste les actions proposées par le SOAR ; un `responder` les approuve, refuse ou défait. `siem-api` inscrit la demande au journal avant de la transmettre au SOAR, dont l'API n'accepte plus que `siem-api` (TLS mutuel).
 - Recherche bornée dans les événements et les alertes : `GET /api/search` (7 jours et 100 résultats au plus).
 
 Détails, contrat OpenAPI et droits : [docs/API.md](docs/API.md). Vérification de bout en bout : `./scripts/check_api.ps1`.
 
 ## Sauvegardes et alertes d'exploitation
 
-- **Sauvegardes** : un snapshot des index `siem-*` chaque nuit (03:00 UTC) dans le volume `snapshots`, 14 jours conservés. À la demande : `./scripts/backup.ps1` ; liste : `-List` ; restauration **sans rien écraser** : `./scripts/restore.ps1 -Snapshot <nom>`. Vérification complète : `./scripts/check_backup.ps1`.
-- **Alertes d'exploitation** : 12 règles Prometheus (service injoignable, moteur arrêté, stream presque plein, latence, échecs d'écriture ou de notification, capteur muet…), envoyées par `siem-notify` sur les canaux habituels, au déclenchement puis à la résolution. Liste en cours : http://localhost:9090/alerts.
+- **Sauvegardes** : un snapshot des index `siem-*` chaque nuit (03:00 UTC) dans le volume `snapshots`, et un `pg_dump` quotidien de PostgreSQL (service `pg-backup`, volume `pg-backups`), 14 jours conservés. À la demande : `./scripts/backup.ps1` (les deux) ; restauration **sans rien écraser** : `./scripts/restore.ps1 -Snapshot <nom>` et `./scripts/restore_postgres.ps1 -Dump <fichier>`. Vérification complète : `./scripts/check_backup.ps1`.
+- **Alertes d'exploitation** : 15 règles Prometheus (service injoignable, moteur arrêté, stream presque plein, latence, échecs d'écriture ou de notification, capteur muet…), envoyées par `siem-notify` sur les canaux habituels, au déclenchement puis à la résolution. Liste en cours : http://localhost:9090/alerts.
 
 Détails, copie hors du poste et liste des alertes : [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
@@ -703,10 +706,9 @@ curl.exe --cacert lab-ca.crt -u admin https://localhost:9200/_cluster/health
 ### Limites connues
 
 - **Syslog du lab → Vector reste en clair** (TCP et UDP 5140, réseau du lab) : nginx n'émet qu'en UDP. L'attaquant du lab peut lire ces logs et en injecter de faux (DEBT-11).
-- **L'API de validation du SOAR (port 9102) est en HTTP** et joignable aussi depuis le réseau du lab ; elle reste protégée par jeton et en-tête anti-CSRF. Elle passera derrière `siem-api` au lot 6 (DEBT-12).
 - **L'état des corrélations et des regroupements de notifications est en mémoire.** Un redémarrage du moteur oublie les fenêtres en cours. On pourrait le conserver dans NATS JetStream KV.
 - **Le compte OpenSearch `admin`** reste utilisé par les scripts d'administration ; les analystes ont des comptes nominatifs (`soc_analyst`, `soc_engineer`). Les comptes sont locaux : un annuaire (OIDC, LDAP) viendra en option (ADR-0006).
-- **Journal d'audit** : OpenSearch n'a pas de droit « création seule ». Le SOAR ne peut ni supprimer ni modifier par `_update`, mais un écrasement complet resterait possible. Il serait **détecté** par `siemctl audit verify`, pas empêché (PostgreSQL au lot 6, DEBT-15).
+- **Journal d'audit** : il fait foi dans PostgreSQL (ajout seul garanti par la base). L'ancien index `siem-audit` (lots 4 à 6a) est figé ; sa tête de chaîne n'est pas encore exportée vers un stockage séparé (DEBT-15).
 - **Le lab tourne sur une seule machine** : pas de réplique OpenSearch, pas de haute disponibilité. Les snapshots sont sur le même disque : pour se protéger d'une panne de disque, copier le volume ailleurs (voir docs/DEPLOYMENT.md).
 
 ## Dépannage

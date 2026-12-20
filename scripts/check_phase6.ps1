@@ -28,7 +28,7 @@ function Invoke-Soar($path, $method = 'GET', [switch]$NoAuth, [switch]$NoCsrf, $
     $h = @{}
     if (-not $NoAuth) { $h.Authorization = "Bearer $Token" }
     if ($method -eq 'POST' -and -not $NoCsrf) { $h['X-SIEM-Request'] = 'check_phase6' }
-    $r = Invoke-WebRequest -UseBasicParsing -Method $method "http://localhost:9102$path" -Headers $h
+    $r = Invoke-WebRequest -UseBasicParsing -Method $method "http://localhost:9104$path" -Headers $h
     [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray()) | ConvertFrom-Json
 }
 # Code HTTP et message d'une requête censée échouer
@@ -65,7 +65,7 @@ function Set-SoarMode($mode) {
     $deadline = (Get-Date).AddSeconds(60)
     do {
         Start-Sleep -Seconds 2
-        try { $ok = (Invoke-WebRequest -UseBasicParsing http://localhost:9102/health -TimeoutSec 2).StatusCode -eq 200 } catch { $ok = $false }
+        $ok = (docker inspect -f '{{.State.Health.Status}}' siem-soar 2>$null) -eq 'healthy'
     } until ($ok -or (Get-Date) -gt $deadline)
     Write-Host "> siem-soar redémarré : SOAR_MAX_MODE=$(Get-MaxMode)"
 }
@@ -102,7 +102,8 @@ if ($recent.hits.hits) {
 $tokR1 = New-CheckUser 'check-responder' 'responder'
 $tokR2 = New-CheckUser 'check-responder2' 'responder'
 $tokV  = New-CheckUser 'check-viewer' 'viewer'
-Write-Host '> comptes temporaires : check-responder, check-responder2 (responder), check-viewer (viewer)'
+$tokA  = New-CheckUser 'check-admin' 'admin'
+Write-Host '> comptes temporaires : check-responder, check-responder2 (responder), check-viewer (viewer), check-admin (admin)'
 
 # --- 1. dry-run : rien n'est exécuté ----------------------------------------------
 Set-SoarMode $null
@@ -265,6 +266,19 @@ curl -s -o /dev/null -w 'http=%{http_code}' http://victim-linux:7070/v1/status; 
         if ($out[1] -notmatch 'http=000') { throw "HTTP en clair : $($out[1])" }
         "HTTPS sans certificat client : connexion refusée ($($out[0])) ; HTTP en clair : aucune réponse ($($out[1]))"
     }
+    Test-Step 'API interne du SOAR : fermée à l''attaquant (TLS mutuel, lot 6b)' {
+        # Le SOAR est sur le réseau du lab (pour joindre les agents) : avant le lot 6b,
+        # son API répondait à l'attaquant en HTTP (DEBT-12).
+        $sh = @'
+curl -sk -o /dev/null -w 'http=%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"actor":"intrus"}' https://siem-soar:9102/v1/actions/x/approve; echo " exit=$?"
+curl -s -o /dev/null -w 'http=%{http_code}' http://siem-soar:9102/health; echo " exit=$?"
+'@
+        $out = @($sh.Replace("`r", '') | docker compose exec -T attacker sh 2>$null)
+        if ($out.Count -lt 2) { throw "sortie inattendue : $($out -join ' | ')" }
+        if ($out[0] -notmatch 'http=000' -or $out[0] -match 'exit=0\b') { throw "HTTPS : $($out[0])" }
+        if ($out[1] -notmatch 'http=000') { throw "HTTP en clair : $($out[1])" }
+        "HTTPS sans certificat : refusé ($($out[0])) ; HTTP : aucune réponse ($($out[1]))"
+    }
 }
 finally {
     # Nettoyage de secours (accès direct de l'opérateur au lab), si une étape a échoué
@@ -295,20 +309,23 @@ Test-Step 'État final du lab : rien ne reste appliqué' {
     if ((Get-MaxMode) -ne 'dry-run') { throw "SOAR_MAX_MODE effectif : $(Get-MaxMode)" }
     'pas de quarantaine, pas de blocage, alice active ; SOAR revenu en dry-run'
 }
-Test-Step 'Journal d''audit : décisions signées et chaîne intacte' {
-    $q = '{"size":200,"sort":[{"seq":"desc"}],"query":{"prefix":{"actor":"check-"}}}'
-    $docs = ($q | docker compose exec -T opensearch curl -s --cacert /usr/share/opensearch/config/certs/ca.crt -u "admin:$osPw" -H 'Content-Type: application/json' 'https://localhost:9200/siem-audit/_search' --data-binary '@-' | ConvertFrom-Json).hits.hits._source
-    $acts = @($docs | ForEach-Object { "$($_.actor):$($_.action):$($_.outcome)" })
-    foreach ($need in 'check-responder:soar.approve:success', 'check-responder2:soar.approve:success', 'check-responder:soar.approve:failure', 'check-viewer:authz.denied:denied') {
+Test-Step 'Journal d''audit (PostgreSQL) : décisions signées et chaîne intacte' {
+    # Lot 6b : décisions journalisées par siem-api, faits du SOAR transmis en mTLS
+    $since = $t1.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ss')
+    $sql = "SELECT actor || ':' || action || ':' || (doc::json->>'outcome') FROM audit_log WHERE actor LIKE 'check-%' OR (actor = 'siem-soar' AND at >= '$since')"
+    $acts = @(docker compose exec -T postgres psql -U postgres -d siem -At -c $sql 2>$null)
+    foreach ($need in 'check-responder:soar.approve.request:success', 'check-responder:soar.approve:success', 'check-responder2:soar.approve:success', 'check-responder:soar.approve:failure', 'check-viewer:authz.denied:denied') {
         if ($acts -notcontains $need) { throw "absent du journal : $need" }
     }
-    $out = (& $siemctl audit verify 2>&1) -join ' ; '
-    if ($LASTEXITCODE -ne 0 -or $out -notmatch 'chaîne intacte') { throw "siemctl audit verify : $out" }
-    "$($acts.Count) enregistrement(s) des comptes de vérification ; $out"
+    $soarFacts = @($acts | Where-Object { $_ -like 'siem-soar:*' }).Count
+    if ($soarFacts -eq 0) { throw 'aucun fait du SOAR dans le journal en base' }
+    $v = Invoke-RestMethod http://localhost:9104/api/audit/verify -Headers @{ Authorization = "Bearer $tokA" }
+    if (-not $v.intact) { throw "chaîne rompue : $($v.first_break | ConvertTo-Json -Compress)" }
+    "$($acts.Count - $soarFacts) décision(s) des comptes de vérification, $soarFacts fait(s) du SOAR ; chaîne intacte ($($v.records) enregistrements)"
 }
 Remove-CheckUsers
 
 Write-Host ''
-Write-Host 'Page de validation : http://localhost:9102 (compte nominatif : siemctl user add <nom> --role responder)'
+Write-Host 'Validation des actions : http://localhost:9104 (siem-api ; compte nominatif : siemctl user add <nom> --role responder)'
 if ($fail -eq 0) { Write-Host 'Phase 6 OK' -ForegroundColor Green; exit 0 }
 Write-Host "$fail vérification(s) en échec" -ForegroundColor Red; exit 1

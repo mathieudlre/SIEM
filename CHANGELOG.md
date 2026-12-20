@@ -5,6 +5,23 @@ Les phases 0 à 7 ont été reconstituées à partir de l'historique Git.
 
 ## [Non publié]
 
+### Lot 6b — Décisions SOAR via siem-api, sauvegarde PostgreSQL
+#### Ajouté
+- **Décisions de réponse dans siem-api** : routes `/api/actions` (lecture dès `viewer`, décision dès `responder`), section « Actions de réponse » dans la page de triage ; la demande est inscrite au journal en base **avant** l'appel au SOAR (503 sinon), puis le résultat. `siemctl soar` vise désormais siem-api (:9104, `SIEM_API_URL`).
+- **API interne du SOAR** (:9102) en HTTPS à TLS mutuel : seule l'identité `siem-api` est admise ; plus de page web ni de comptes dans le SOAR ; port non publié. Sonde de santé sur le port des métriques.
+- **Écoute interne de siem-api** (:9106, TLS mutuel, identité `siem-soar` exigée) : les faits de service du SOAR (proposition, exécution, expiration) sont chaînés dans le journal **en base** ; l'acteur `siem-soar` est imposé par siem-api.
+- **Journal d'audit unique** : le compte OpenSearch du SOAR perd tout droit sur `siem-audit` (historique des lots 4 à 6a, figé, toujours vérifiable par `siemctl audit verify`).
+- **Sauvegarde PostgreSQL** : service `pg-backup` (pg_dump quotidien, format custom, rétention 14 jours, volume `pg-backups`) ; `scripts/backup_postgres.ps1`, `scripts/restore_postgres.ps1` (restauration dans une autre base par défaut, `-Replace` explicite) ; `backup.ps1` sauvegarde les deux ; `check_backup.ps1` restaure dans une base de test et compare.
+- **Resynchronisation du statut** dans OpenSearch : version recopiée suivie en base (`os_synced_version`), reprise des recopies en échec chaque minute, jauge `siem_api_workflow_unsynced` ; l'alerte `SiemRecopieStatutEnEchec` porte maintenant sur un retard de plus de 15 min.
+- Module `siem_auth::serve` (serveur axum à TLS mutuel et client mTLS), partagé par `lab-agent`, `siem-soar` et `siem-api`.
+
+#### Mise à jour
+- `docker compose build`, puis `docker compose up -d` : `certs-init` émet les certificats serveur de `siem-soar` et `siem-api`, `storage-init` prépare `pg-backups`, `siem-init` retire les droits du SOAR sur `siem-audit`, `siem-api-migrate` applique la migration de suivi de recopie.
+- Les favoris vers http://localhost:9102 sont à remplacer par http://localhost:9104.
+
+#### Limites
+- Tête de la chaîne d'audit non exportée hors de la base (DEBT-15) ; sessions en mémoire (DEBT-16) ; PostgreSQL sans TLS (DEBT-18).
+
 ### Lot 6a — Plan de contrôle (PostgreSQL, siem-api)
 #### Ajouté
 - **PostgreSQL** (service `postgres`, réseau interne `siem-control`, non exposé) : tables `alert_state` et `audit_log`, migrations versionnées appliquées par le conteneur one-shot `siem-api-migrate` (compte propriétaire) ; le service utilise un compte **sans droit DDL**.

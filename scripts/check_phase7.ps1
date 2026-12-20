@@ -135,23 +135,26 @@ Test-Step 'Comptes analystes : soc_analyst lit sans écrire, soc_engineer lit au
     }
 }
 
-# --- 3 quater. Journal d'audit chaîné (lot 4, ADR-0008) ----------------------------------
-# Droits du SOAR testés sur un document qui N'EXISTE PAS (un droit accordé répondrait
-# 404, un refus 403) : le vrai journal n'est jamais touché. Détection d'une
-# modification : sur une COPIE du journal, supprimée ensuite.
-Test-Step 'Journal d''audit : ni suppression ni _update ; modification détectée' {
+# --- 3 quater. Journal d'audit chaîné (lot 4, ADR-0008 ; en base depuis le lot 6b) -------
+# L'index OpenSearch siem-audit n'est plus qu'un historique (lots 4 à 6a) : le SOAR n'y a
+# plus AUCUN droit d'écriture. Droits testés sur un document qui N'EXISTE PAS (un droit
+# accordé répondrait 404 ou 201, un refus 403) : le vrai journal n'est jamais touché.
+# Détection d'une modification : sur une COPIE de l'historique, supprimée ensuite.
+Test-Step 'Journal d''audit historique (OpenSearch) : figé ; modification détectée' {
     $s = Get-EnvValue 'OPENSEARCH_SOAR_PASSWORD'
     $del = Get-Code (Invoke-OsAs 'siem-soar' $s 'DELETE' '/siem-audit/_doc/check-inexistant')
     $upd = Get-Code (Invoke-OsAs 'siem-soar' $s 'POST' '/siem-audit/_update/check-inexistant' '{"doc":{"actor":"x"}}')
-    if ($del -ne 403 -or $upd -ne 403) { throw "le SOAR peut supprimer ($del) ou modifier ($upd) le journal" }
+    $put = Get-Code (Invoke-OsAs 'siem-soar' $s 'PUT' '/siem-audit/_doc/check-inexistant' '{"actor":"x"}')
+    if ($del -ne 403 -or $upd -ne 403 -or $put -ne 403) { throw "le SOAR peut supprimer ($del), modifier ($upd) ou écrire ($put) dans l'historique" }
     # ... ni par _bulk (droits vérifiés élément par élément)
     $bulk = Invoke-OsAs 'siem-soar' $s 'POST' '/siem-audit/_bulk' ('{"delete":{"_id":"check-inexistant"}}' + "`n")
     $item = ((($bulk | Select-Object -SkipLast 1) -join '') | ConvertFrom-Json).items[0].delete.status
     if ($item -ne 403) { throw "suppression par _bulk : $item" }
-    # Au moins un enregistrement : une connexion refusée (compte inexistant) est journalisée
-    try { Invoke-WebRequest -UseBasicParsing -Method Post http://localhost:9102/login -Body @{ username = 'check-inexistant'; password = 'mauvais-mot-de-passe' } | Out-Null } catch { }
+    $rights = "SOAR : écriture 403, suppression 403, _update 403, _bulk 403"
     $copy = 'check-audit-copie'
     $adminPw = Get-EnvValue 'OPENSEARCH_ADMIN_PASSWORD'
+    $count = (((Invoke-OsAs 'admin' $adminPw 'GET' '/siem-audit/_count') | Select-Object -SkipLast 1) -join '' | ConvertFrom-Json).count
+    if (-not $count) { return "$rights ; historique vide (installation postérieure au lot 6b) : falsification testée sur la chaîne en base par les tests Rust" }
     try {
         Invoke-OsAs 'admin' $adminPw 'DELETE' "/$copy" | Out-Null
         $r = Invoke-OsAs 'admin' $adminPw 'POST' '/_reindex?refresh=true' ('{"source":{"index":"siem-audit"},"dest":{"index":"' + $copy + '"}}')
@@ -164,7 +167,7 @@ Test-Step 'Journal d''audit : ni suppression ni _update ; modification détecté
         $after = (& $siemctl audit verify --index $copy 2>&1) -join ' ; '
         if ($LASTEXITCODE -eq 0 -or $after -notmatch 'RUPTURE au numéro 1') { throw "falsification non détectée : $after" }
     } finally { Invoke-OsAs 'admin' $adminPw 'DELETE' "/$copy" | Out-Null }
-    "SOAR : suppression 403, _update 403, suppression par _bulk 403 ; copie intacte : OK ; copie falsifiée : « $(([regex]::Match($after, 'RUPTURE[^;]*')).Value.Trim()) »"
+    "$rights ; copie intacte : OK ; copie falsifiée : « $(([regex]::Match($after, 'RUPTURE[^;]*')).Value.Trim()) »"
 }
 
 # --- 3 bis. Comptes NATS (lot 1) --------------------------------------------------------
@@ -267,7 +270,7 @@ Test-Step 'Dashboards et SOAR connectés avec leurs comptes' {
     $tok = New-CheckUser 'check-viewer7' 'viewer'
     try {
         Wait-SoarUser $tok
-        $n = @(((Invoke-WebRequest -UseBasicParsing http://localhost:9102/api/actions -Headers @{ Authorization = "Bearer $tok" }).Content | ConvertFrom-Json) | ForEach-Object { $_ }).Count
+        $n = @(((Invoke-WebRequest -UseBasicParsing http://localhost:9104/api/actions -Headers @{ Authorization = "Bearer $tok" }).Content | ConvertFrom-Json) | ForEach-Object { $_ }).Count
     } finally { Remove-CheckUsers }
     "Dashboards : $st ; journal SOAR lisible avec un compte viewer ($n action(s))"
 }

@@ -8,22 +8,26 @@ Ce document décrit le parcours d'une action de réponse, de l'alerte à son ex�
 sequenceDiagram
     participant N as NATS (alerts.*)
     participant S as siem-soar
-    participant A as Journal d'audit (siem-audit)
+    participant P as siem-api + journal en base
     participant H as Analyste (navigateur ou siemctl)
     participant G as lab-agent (victim-linux)
     N->>S: alerte
     S->>S: playbooks concernés, cible validée, mode effectif
-    S->>A: soar.propose (compte de service)
-    H->>S: approuver (compte nominatif, rôle responder)
-    S->>A: soar.approve.request (AVANT d'agir)
+    S->>P: soar.propose (mTLS :9106, acteur siem-soar imposé)
+    H->>P: approuver (compte nominatif, rôle responder, :9104)
+    P->>P: soar.approve.request (AVANT d'agir)
+    P->>S: décision + nom du compte (mTLS :9102, identité siem-api)
     alt action sensible, 1re approbation
-        S->>A: soar.approve (1/2)
+        S-->>P: 1/2 approbation
     else approbations suffisantes
         S->>G: HTTPS, certificat client « siem-soar » + jeton
         G-->>S: résultat + données de retour arrière
-        S->>A: soar.approve (succès ou échec)
+        S-->>P: action exécutée (ou échec)
     end
+    P->>P: soar.approve (succès ou échec)
 ```
+
+Depuis le lot 6b, **aucun humain ne parle directement au SOAR** : son API (:9102) n'est servie qu'en TLS mutuel à la seule identité `siem-api`, et son port n'est plus publié. `siem-api` authentifie l'analyste, vérifie son rôle, journalise, puis transmet. Le SOAR garde ses propres règles (mode, expiration, quatre yeux).
 
 ## 2. Modes
 
@@ -46,7 +50,7 @@ Il n'y a plus de jeton partagé (`SOAR_API_TOKEN` a disparu au lot 4) : chaque p
 | `responder` | ✅ | ✅ |
 | `admin` | ✅ | ✅ (les quatre yeux s'appliquent aussi) |
 
-**Fichier d'utilisateurs** : `secrets/siem-users.yml`, hors git (dossier `secrets/` ignoré), créé vide par `./scripts/init_env.ps1`, monté en secret Docker dans `siem-soar` et relu toutes les 10 s. Mots de passe hachés en **Argon2id** (m = 19 Mio, t = 2, p = 1) ; jetons d'API conservés par leur empreinte SHA-256 (secret aléatoire de 256 bits).
+**Fichier d'utilisateurs** : `secrets/siem-users.yml`, hors git (dossier `secrets/` ignoré), créé vide par `./scripts/init_env.ps1`, monté en secret Docker dans `siem-api` (seul service qui authentifie les analystes depuis le lot 6b) et relu toutes les 10 s. Mots de passe hachés en **Argon2id** (m = 19 Mio, t = 2, p = 1) ; jetons d'API conservés par leur empreinte SHA-256 (secret aléatoire de 256 bits).
 
 ```powershell
 cargo run -q -p siemctl -- user add alice --role responder
@@ -54,7 +58,7 @@ cargo run -q -p siemctl -- user add alice --role responder
 
 Le mot de passe (12 caractères au moins) est demandé sans écho, et le jeton d'API est affiché **une seule fois**. Relancer `user add` sur un compte existant renouvelle son mot de passe et son jeton. `user remove <nom>` révoque le compte : ses sessions ouvertes et son jeton sont refusés au plus tard 10 s après, car l'identité est réévaluée à chaque requête. `user list` liste les comptes, sans aucun secret.
 
-**Navigateur** (http://localhost:9102) : page de connexion, puis cookie de session `HttpOnly`, `SameSite=Strict`, valable 8 h, conservé côté serveur par son empreinte. Le bouton *Se déconnecter* invalide la session.
+**Navigateur** (http://localhost:9104, section « Actions de réponse » de siem-api) : page de connexion, puis cookie de session `HttpOnly`, `SameSite=Strict`, valable 8 h, conservé côté serveur par son empreinte. Le bouton *Se déconnecter* invalide la session.
 
 **`siemctl`** : jeton personnel dans la variable `SIEM_API_TOKEN` (jamais dans `.env`).
 
@@ -84,7 +88,7 @@ actions:
 
 ## 5. Journal d'audit chaîné
 
-Index `siem-audit` : un **nouvel** enregistrement par fait, jamais de mise à jour.
+Depuis le lot 6b : table `audit_log` de PostgreSQL, tenue par `siem-api` (voir [API.md](API.md) §5). La base refuse toute modification ou suppression. L'index OpenSearch `siem-audit` contient l'historique des lots 4 à 6a : il est figé et reste vérifiable avec `siemctl audit verify`. Un **nouvel** enregistrement par fait, jamais de mise à jour.
 
 | Action | Auteur | Quand |
 |---|---|---|
@@ -92,19 +96,19 @@ Index `siem-audit` : un **nouvel** enregistrement par fait, jamais de mise à jo
 | `authz.denied` | humain | rôle insuffisant |
 | `soar.<décision>.request` | humain | **avant** d'agir : si l'écriture échoue, la décision est refusée (503) |
 | `soar.approve`, `soar.reject`, `soar.rollback` | humain | résultat (succès ou échec, détail) |
-| `soar.propose`, `soar.auto_execute`, `soar.expire` | `siem-soar` | décisions du service |
+| `soar.propose`, `soar.auto_execute`, `soar.expire` | `siem-soar` | décisions du service, transmises à `siem-api` en mTLS (acteur imposé par `siem-api`) |
 
 Champs : `seq`, `@timestamp`, `actor`, `actor_type` (`human`, `service`, `ai`), `action`, `outcome` (`success`, `failure`, `denied`), `object_type`, `object_id`, `details`, `prev_hash`, `hash`, avec `hash = SHA-256(prev_hash, "\n", JSON canonique de l'enregistrement sans hash)`.
 
-**Vérifier la chaîne** (CA exportée par `./scripts/export_ca.ps1`) :
+**Vérifier la chaîne en service** (compte `admin`) : `GET http://localhost:9104/api/audit/verify`. **Vérifier l'historique OpenSearch** (CA exportée par `./scripts/export_ca.ps1`) :
 
 ```powershell
 cargo run -q -p siemctl -- audit verify
 ```
 
-Le résultat donne le nombre d'enregistrements, la **tête de chaîne** et la première rupture éventuelle (modification, suppression ou insertion). `--expect-head <empreinte>` compare la tête à une ancre notée ailleurs. Chaque écriture inscrit aussi la tête dans le journal du conteneur `siem-soar` (`audit_head`), une seconde trace hors d'OpenSearch.
+Le résultat donne le nombre d'enregistrements, la **tête de chaîne** et la première rupture éventuelle (modification, suppression ou insertion). `--expect-head <empreinte>` compare la tête à une ancre notée ailleurs.
 
-**Droits** : le compte `siem-soar` peut créer des documents et lire `siem-audit`, mais ni supprimer ni utiliser `_update`, y compris par `_bulk` (vérifié par `check_phase7.ps1`). **Limite** : OpenSearch n'offre pas de droit « création seule », et un écrasement complet (`PUT _doc`) reste possible pour ce compte. Il serait détecté par `audit verify`, car la chaîne se rompt, mais il n'est pas empêché. L'interdiction stricte viendra avec PostgreSQL au lot 6 (ADR-0008, étape 2).
+**Droits** : depuis le lot 6b, le compte OpenSearch `siem-soar` n'a plus aucun droit d'écriture sur `siem-audit` (vérifié par `check_phase7.ps1`). Le SOAR ne peut écrire dans le journal en base que par l'écoute interne de `siem-api`, sous son propre nom et dans le domaine `soar.*`.
 
 L'alerte d'exploitation `SiemJournalAuditEnEchec` (critique) se déclenche quand l'écriture du journal échoue.
 

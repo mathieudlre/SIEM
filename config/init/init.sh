@@ -43,16 +43,13 @@ put_sec internalusers/admin "$(jq -n --arg p "$OPENSEARCH_ADMIN_PASSWORD" \
 
 writer_role siem_vector '["siem-events-*"]'
 writer_role siem_engine '["siem-alerts-*", "siem-health-*"]'
-# SOAR : état courant des actions (lecture, écriture) ; journal d'audit (lot 4,
-# ADR-0008) : écrire un document (le SOAR utilise _create) et relire la chaîne. Ni
-# suppression, ni _update. OpenSearch n'a pas de droit « création seule » :
-# un écrasement complet (PUT _doc) reste possible pour ce compte, mais casse la
-# chaîne d'empreintes, que « siemctl audit verify » contrôle.
+# SOAR : état courant des actions (lecture, écriture), rien d'autre.
 put_sec roles/siem_soar "$(jq -n '{
   cluster_permissions: ["cluster_monitor", "cluster_composite_ops"],
   index_permissions: [
-    {index_patterns: ["siem-soar-actions"], allowed_actions: ["crud", "create_index", "indices:admin/mapping/put"]},
-    {index_patterns: ["siem-audit"], allowed_actions: ["indices:data/write/index", "indices:data/write/bulk*", "read"]}]}')"
+    {index_patterns: ["siem-soar-actions"], allowed_actions: ["crud", "create_index", "indices:admin/mapping/put"]}]}')"
+# Lot 6b : le journal d'audit fait foi dans PostgreSQL ; siem-soar n'écrit plus dans
+# siem-audit (historique des lots 4 à 6a, désormais en lecture seule pour tous).
 user siem-vector     "$OPENSEARCH_VECTOR_PASSWORD"     "Vector : écrit les événements"
 user siem-engine     "$OPENSEARCH_ENGINE_PASSWORD"     "Moteur : écrit les alertes et la santé"
 user siem-soar       "$OPENSEARCH_SOAR_PASSWORD"       "SOAR : journal des actions de réponse"

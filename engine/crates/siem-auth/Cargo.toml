@@ -12,6 +12,8 @@ publish.workspace = true
 nats = ["dep:async-nats", "dep:rustls"]
 # Serveur HTTPS exigeant un certificat client (lab-agent) : ADR-0007
 tls = ["dep:rustls", "dep:webpki"]
+# Serveur axum à TLS mutuel et client mTLS (lab-agent, siem-soar, siem-api) : ADR-0007
+serve = ["tls", "dep:axum", "dep:hyper", "dep:hyper-util", "dep:tokio-rustls", "dep:tower", "dep:tokio", "dep:tracing", "dep:reqwest"]
 # Comptes nominatifs, rôles, sessions, limitation des essais (lot 4, ADR-0006)
 users = ["dep:argon2", "dep:getrandom", "dep:serde", "dep:serde-saphyr", "dep:tokio", "dep:tracing"]
 
@@ -31,6 +33,12 @@ serde = { workspace = true, optional = true }
 serde-saphyr = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
+axum = { version = "0.8.9", optional = true }
+hyper = { version = "1.13.1", features = ["server", "http1"], optional = true }
+hyper-util = { version = "0.1.22", features = ["tokio"], optional = true }
+tokio-rustls = { version = "0.26.6", optional = true }
+tower = { version = "0.5.3", features = ["util"], optional = true }
+reqwest = { workspace = true, optional = true }
 
 [dev-dependencies]
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }

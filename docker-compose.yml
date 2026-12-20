@@ -70,6 +70,7 @@ services:
     entrypoint: ["/volumes.sh"]
     volumes:
       - snapshots:/snapshots
+      - pg-backups:/pg-backups
     network_mode: none
     mem_limit: 64m
     restart: "no"
@@ -430,7 +431,9 @@ services:
       - SOAR_AGENTS=victim-linux=https://victim-linux:7070
       - SOAR_TLS_DIR=/etc/siem/tls            # identité « siem-soar » auprès des agents
       - LAB_AGENT_TOKEN_FILE=/run/secrets/lab_agent_token
-      - SIEM_USERS_FILE=/run/secrets/siem_users   # comptes nominatifs (lot 4, ADR-0006)
+      # Journal d'audit en base : faits du SOAR transmis à siem-api (mTLS, lot 6b)
+      - SIEM_API_INTERNAL_URL=https://siem-api:9106
+      - SOAR_API_CLIENT=siem-api            # seul client admis sur l'API interne
       - SIEM_RULES_ROOT=/etc/siem/rules
       - PLAYBOOKS_DIR=/etc/siem/playbooks
       - API_ADDR=0.0.0.0:9102
@@ -440,25 +443,26 @@ services:
       - nats_soar_password
       - opensearch_soar_password
       - lab_agent_token
-      - siem_users
     volumes:
       - type: volume                  # certificat client NATS (lot 3, mTLS)
         source: certs
         target: /etc/siem/tls
         read_only: true
-        volume: { subpath: soar }       # client NATS + client de lab-agent (siem-soar)
+        volume: { subpath: soar }       # client NATS et agents, serveur de l'API interne (siem-soar)
       - *lab-ca
       - ./rules:/etc/siem/rules:ro
       - ./playbooks:/etc/siem/playbooks:ro
     mem_limit: 64m
-    ports:
-      - "127.0.0.1:9102:9102"   # page et API de validation (authentifiées)
+    # Aucun port publié (lot 6b) : l'API interne (9102) n'accepte que siem-api, en mTLS.
+    # Les analystes passent par siem-api (http://localhost:9104).
     networks:
       siem: {}
       lab: {}                   # pour joindre les agents (victim-linux:7070)
     depends_on:
       siem-init:
         condition: service_completed_successfully
+      siem-api:
+        condition: service_healthy   # journal d'audit (écoute interne de siem-api)
     healthcheck:
       test: ["CMD", "/usr/local/bin/app", "healthcheck"]
       interval: 15s
@@ -487,6 +491,7 @@ services:
       - pg_api_password
     volumes:
       - pg-data:/var/lib/postgresql/data
+      - pg-backups:/backups:ro           # lecture des sauvegardes pour pg_restore
       - ./config/postgres/01-comptes.sh:/docker-entrypoint-initdb.d/01-comptes.sh:ro
     mem_limit: 256m
     networks: [siem-control]
@@ -495,6 +500,38 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+    restart: unless-stopped
+    logging: *default-logging
+
+  # Sauvegarde logique quotidienne de PostgreSQL (lot 6b) : pg_dump -> volume pg-backups
+  pg-backup:
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    container_name: siem-pg-backup
+    <<: *hardened
+    user: "70:70"                     # utilisateur postgres de l'image, sans capacité
+    # pas de read_only : Compose ne monte un secret issu de .env que dans un
+    # système de fichiers inscriptible
+    entrypoint: ["/bin/sh", "/pg-backup.sh"]
+    environment:
+      - PG_HOST=postgres
+      - PG_USER=siem_migrate          # propriétaire du schéma : lecture de tout
+      - PG_PASSWORD_FILE=/run/secrets/pg_migrate_password
+      - PG_BACKUP_INTERVAL_SECS=${PG_BACKUP_INTERVAL_SECS:-86400}
+      - PG_BACKUP_RETENTION_DAYS=${PG_BACKUP_RETENTION_DAYS:-14}
+    secrets:
+      - pg_migrate_password
+    volumes:
+      - pg-backups:/backups
+      - ./config/postgres/pg-backup.sh:/pg-backup.sh:ro
+    mem_limit: 64m
+    networks: [siem-control]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      siem-api-migrate:
+        condition: service_completed_successfully
+      storage-init:
+        condition: service_completed_successfully
     restart: unless-stopped
     logging: *default-logging
 
@@ -540,7 +577,12 @@ services:
       - NATS_CA_FILE=/etc/siem/tls/ca.crt
       - NATS_CERT_FILE=/etc/siem/tls/client.crt
       - NATS_KEY_FILE=/etc/siem/tls/client.key
-      - SIEM_USERS_FILE=/run/secrets/siem_users   # mêmes comptes que siem-soar
+      - SIEM_USERS_FILE=/run/secrets/siem_users   # comptes nominatifs (ADR-0006)
+      # TLS mutuel interne (lot 6b) : client de l'API du SOAR, écoute pour le SOAR
+      - API_TLS_DIR=/etc/siem/tls
+      - SOAR_URL=https://siem-soar:9102
+      - INTERNAL_ADDR=0.0.0.0:9106
+      - INTERNAL_CLIENT=siem-soar
       - API_ADDR=0.0.0.0:9104
       - METRICS_ADDR=0.0.0.0:9105
       - RUST_LOG=info
@@ -551,7 +593,7 @@ services:
       - siem_users
     volumes:
       - *lab-ca
-      - type: volume                  # certificat client NATS (TLS mutuel)
+      - type: volume                  # client NATS et SOAR, serveur de l'écoute interne
         source: certs
         target: /etc/siem/tls
         read_only: true
@@ -752,6 +794,7 @@ volumes:
   certs:                      # CA et certificats du lab (certs-init)
   snapshots:                  # sauvegardes OpenSearch (dépôt « siem-backups », lot 2)
   pg-data:                    # PostgreSQL du plan de contrôle (lot 6)
+  pg-backups:                 # sauvegardes pg_dump (lot 6b)
 
 # Secrets Compose alimentés par les variables de .env, montés en fichiers
 # dans /run/secrets/ des seuls services qui les déclarent.
