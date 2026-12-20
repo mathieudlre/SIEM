@@ -1,0 +1,4 @@
+# Habitude : 2 échecs SSH par tranche ; puis une vague de 30 échecs (30 comptes,
+# 30 adresses) en une tranche : un pic, et aucune alerte par échec
+expect:
+  5a7c9e1b-3d2f-4b6a-8c0e-1f2a3b4c5d6e: 1

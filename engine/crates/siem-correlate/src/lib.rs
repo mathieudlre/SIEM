@@ -30,6 +30,7 @@ mod state;
 pub use engine::{Checkpoint, CorrelationDef, CorrelationSnapshot, Correlator, Kind, SavedGroup};
 pub use state::GroupState;
 pub mod risk;
+pub mod stats;
 pub use load::load_correlations;
 
 #[derive(Debug, thiserror::Error)]

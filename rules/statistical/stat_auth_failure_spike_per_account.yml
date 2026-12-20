@@ -1,0 +1,23 @@
+id: 3b9f6c20-8e1d-4a57-b2f4-91d0c7a6e5b8
+title: Pic d'échecs d'authentification sur un compte
+type: spike
+level: medium
+description: |
+  Nombre d'échecs de connexion d'un compte, par tranche de 5 minutes, très au-
+  dessus de son habitude (moyenne + 3 écarts types sur l'heure précédente, et au
+  moins 10). Complète la corrélation « bruteforce », qui compte par adresse
+  source : une pulvérisation répartie sur de nombreuses adresses lui échappe.
+author: SIEM lab
+tags:
+  - attack.credential-access
+  - attack.t1110
+references:
+  - https://attack.mitre.org/techniques/T1110/
+falsepositives:
+  - Service configuré avec un mot de passe périmé (échecs réguliers et nombreux)
+input: af77814d-d2b8-447a-a0e5-864ab4050b9f   # auth_failure_any
+group_by: [user.name]
+bucket_minutes: 5
+history_buckets: 12
+threshold_sigma: 3
+min_count: 10

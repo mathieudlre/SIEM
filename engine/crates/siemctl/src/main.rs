@@ -69,6 +69,9 @@ enum Command {
     Coverage {
         #[arg(long, default_value = "../rules/sigma")]
         rules: PathBuf,
+        /// Règles statistiques (lot 10).
+        #[arg(long, default_value = "../rules/statistical")]
+        statistical: PathBuf,
         #[arg(long, default_value = "../rules/attack/enterprise-attack.json")]
         catalog: PathBuf,
         /// Rapport complet en JSON sur la sortie standard.
@@ -359,6 +362,7 @@ async fn main() -> Result<()> {
         },
         Command::Coverage {
             rules,
+            statistical,
             catalog,
             json,
             markdown,
@@ -366,7 +370,7 @@ async fn main() -> Result<()> {
         } => {
             let cat = siem_attack::AttackCatalog::from_file(&catalog)
                 .with_context(|| format!("catalogue {}", catalog.display()))?;
-            let report = coverage::analyze(&rules, &cat)?;
+            let report = coverage::analyze(&[&rules, &statistical], &cat)?;
             if let Some(p) = markdown {
                 std::fs::write(&p, report.markdown())?;
                 eprintln!("écrit : {}", p.display());

@@ -1,0 +1,5 @@
+# Habitude : 1 échec par tranche de 5 min ; puis 15 échecs depuis 15 adresses en une tranche
+# (la corrélation « bruteforce », qui compte par adresse, ne voit rien)
+expect:
+  3b9f6c20-8e1d-4a57-b2f4-91d0c7a6e5b8: 1
+  bruteforce_auth: 0

@@ -1,6 +1,6 @@
 # Roadmap
 
-> **Statut :** validée le 2026-12-14 (décisions D1 à D6 acceptées). Lots 0 à 9 : réalisés (le lot 6 a été livré en deux parties : 6a, plan de contrôle et triage des alertes ; 6b, bascule des décisions SOAR et sauvegarde PostgreSQL) (voir [CHANGELOG.md](../CHANGELOG.md)).
+> **Statut :** validée le 2026-12-14 (décisions D1 à D6 acceptées). Lots 0 à 10 : réalisés (le lot 6 a été livré en deux parties : 6a, plan de contrôle et triage des alertes ; 6b, bascule des décisions SOAR et sauvegarde PostgreSQL) (voir [CHANGELOG.md](../CHANGELOG.md)).
 > Entrées : [AUDIT.md](AUDIT.md), [FEATURE_MATRIX.md](FEATURE_MATRIX.md), [ARCHITECTURE.md](ARCHITECTURE.md), [THREAT_MODEL.md](THREAT_MODEL.md), [ADR](adr/README.md).
 > Les durées sont des **estimations** pour une personne, pas des engagements.
 
@@ -125,6 +125,7 @@ Chaque lot se termine par : tests exécutés et verts, documentation à jour, en
 - **Validation :** rapports reproductibles (même graine → mêmes chiffres de qualité).
 
 ### Lot 10 — Détections statistiques
+- **Réalisé (2026-12-20)** : voir [DETECTION_ENGINE.md](DETECTION_ENGINE.md) §4 et §5. Mesuré avec `siemctl bench evaluate` (même graine qu'au lot 9) : 0 alerte sur le bruit bénin au lieu de 55, précision 39,6 % → 100 %, rappel 100 %. Écart : les règles statistiques s'appuient sur une règle Sigma d'entrée (comme les corrélations) plutôt que sur un filtre propre, pour réutiliser la logique de détection testée.
 - **Livrables :** types « nouveau terme » et « pic » dans le moteur (configuration YAML, tests positifs et négatifs comme pour Sigma).
 - **Validation :** précision et rappel mesurés sur le jeu étiqueté, comparés au lot 9.
 

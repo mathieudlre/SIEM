@@ -1,0 +1,22 @@
+id: 7d3e1a92-5b4c-4f0e-9a8d-2c6b1e0f4a31
+title: Connexion d'un compte depuis une adresse jamais vue
+type: new_term
+level: low
+description: |
+  Un compte se connecte avec succès depuis une adresse source qu'il n'a jamais
+  utilisée (après 24 h d'apprentissage ; une adresse non revue depuis 30 jours
+  est oubliée). Seule, c'est un signal faible (télétravail, nouveau poste) ; il
+  pèse dans le risque cumulé de l'entité (RBA) et dans les incidents.
+author: SIEM lab
+tags:
+  - attack.initial-access
+  - attack.t1078
+references:
+  - https://attack.mitre.org/techniques/T1078/
+falsepositives:
+  - Nouveau poste, VPN, adresse DHCP réattribuée
+input: 13045359-d60b-496b-878e-67b26dcf90b0   # auth_success_any
+group_by: [user.name]
+field: source.ip
+learning_minutes: 1440
+forget_days: 30

@@ -1,0 +1,26 @@
+id: 5a7c9e1b-3d2f-4b6a-8c0e-1f2a3b4c5d6e
+title: Pic d'échecs SSH sur un serveur
+type: spike
+level: medium
+description: |
+  Nombre d'échecs de connexion SSH sur un serveur, par tranche de 5 minutes, très
+  au-dessus de son habitude (moyenne + 3 écarts types sur l'heure précédente, et
+  au moins 20), tous comptes et toutes adresses confondus.
+  Réduit au silence la règle « Échec d'authentification SSH », qui alertait à
+  chaque échec (55 alertes pour 5 000 événements bénins mesurées au lot 9,
+  DEBT-23) : un échec isolé est du bruit ; une vague d'échecs ne l'est pas. Les
+  attaques d'une même adresse restent couvertes par la corrélation « bruteforce ».
+author: SIEM lab
+tags:
+  - attack.credential-access
+  - attack.t1110.001
+references:
+  - https://attack.mitre.org/techniques/T1110/001/
+falsepositives:
+  - Scanner SSH massif d'Internet sur un serveur exposé (souvent déjà bloqué en amont)
+input: 619aa7d2-1ed9-4e1a-be2a-b921f0b260cc   # lnx_ssh_auth_failure
+group_by: [host.name]
+bucket_minutes: 5
+history_buckets: 12
+threshold_sigma: 3
+min_count: 20

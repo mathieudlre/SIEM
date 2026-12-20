@@ -1,0 +1,21 @@
+title: Démarrage de processus (toutes sources)
+id: 4c2a8e61-0f3b-4d97-8a1e-5b6c7d8e9f01
+name: process_start_any
+status: experimental
+description: |
+  Règle de BASE, sans alerte propre : elle alimente la détection statistique
+  « exécutable jamais lancé sur cet hôte » (rules/statistical/), qui la réduit au
+  silence. Toute source de création de processus convient (Sysmon 1, Security
+  4688, auditd).
+author: SIEM lab
+date: 2026-12-20
+logsource:
+  category: process_creation
+detection:
+  selection:
+    event.category: process
+    event.type: start
+  condition: selection
+falsepositives:
+  - Aucun (règle de base)
+level: informational

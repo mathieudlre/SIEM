@@ -3,7 +3,7 @@
 #     3 échecs -> état sauvegardé dans NATS KV -> redémarrage -> état repris ->
 #     2 échecs -> l'alerte « bruteforce » part quand même (5 échecs en 5 min) ;
 #  2. connexion réussie ensuite : alerte « connexion après bruteforce », puis
-#     alerte RBA (risque cumulé de l'IP de l'attaquant, 3 règles différentes) ;
+#     alerte RBA (risque cumulé, plusieurs règles différentes) ;
 #  3. rechargement à chaud : un fichier de règles modifié est relu sans
 #     redémarrage, les groupes des corrélations inchangées sont conservés.
 # Usage : ./scripts/check_engine.ps1   (stack démarrée ; 15 min après un autre bruteforce)

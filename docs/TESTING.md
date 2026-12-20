@@ -18,6 +18,7 @@
 | Images | `engine/Dockerfile`, `config/init/Dockerfile` | Voir ci-dessous | Job `images` (matrice) |
 | Sauvegardes | `scripts/check_backup.ps1` : snapshot OpenSearch et `pg_dump`, restaurés à côté des données en service puis comparés | Stack démarrée | **Non** (exige la stack) |
 | Ingestion (lot 5) | `scripts/check_ingestion.ps1` : brut et empreinte, déduplication, DLQ | Stack démarrée | **Non** (exige la stack) |
+| Détections statistiques (lot 10) | `tests/statistical/<scénario>/` : un scénario positif et un négatif par règle statistique | `cargo test -p siem-correlate --test statistical` | Oui (job Rust) |
 | Mesures (lot 9) | `siemctl bench evaluate` (hors ligne, reproductible) ; `scripts/run_bench.ps1` (charge réelle par paliers, rapport dans `benchmarks/results/`) | Stack démarrée pour la charge | Évaluation : oui (test `evaluation_is_reproducible…`) ; charge : non |
 | Moteur (lot 8) | `scripts/check_engine.ps1` : redémarrage au milieu d'un bruteforce réel, alerte RBA, rechargement à chaud | Stack démarrée | **Non** (exige la stack) |
 | Incidents (lot 7) | `scripts/check_incidents.ps1` : bruteforce réel regroupé en un incident, cycle de vie, preuve hachée, rapport, MTTA/MTTR, ajout seul, audit | Stack démarrée | **Non** (exige la stack) |
@@ -26,7 +27,7 @@
 | Bout en bout | `scripts/check_phase0.ps1` à `check_phase7.ps1` | Stack démarrée | **Non** (exige la stack complète, voir limites) |
 | Simulation d'attaques | `scripts/simulate_attacks.sh` | `bash scripts/simulate_attacks.sh` | **Non** |
 
-État au lot 9 : **179 tests Rust**, dont 11 qui exigent PostgreSQL (sautés sans `SIEM_TEST_DATABASE_URL`, exécutés par le job CI « api-db ») (dont un test HTTPS de bout en bout de `lab-agent`, une poignée de main mTLS en mémoire, les décisions SOAR relayées par siem-api et journalisées avant l'appel, l'écoute interne qui impose l'acteur du SOAR, la détection de falsification du journal d'audit et chaque raison de rejet d'un événement), 65 cas de détection (17 règles), 7 scénarios de corrélation, 43 tests Vector en 6 fichiers, 15 alertes d'exploitation testées par promtool.
+État au lot 10 : **184 tests Rust**, dont 11 qui exigent PostgreSQL (sautés sans `SIEM_TEST_DATABASE_URL`, exécutés par le job CI « api-db ») (dont un test HTTPS de bout en bout de `lab-agent`, une poignée de main mTLS en mémoire, les décisions SOAR relayées par siem-api et journalisées avant l'appel, l'écoute interne qui impose l'acteur du SOAR, la détection de falsification du journal d'audit et chaque raison de rejet d'un événement), 69 cas de détection (18 règles), 8 scénarios statistiques (4 règles), 7 scénarios de corrélation, 43 tests Vector en 6 fichiers, 15 alertes d'exploitation testées par promtool.
 
 ## Commandes locales équivalentes à la CI
 

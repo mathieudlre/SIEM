@@ -34,7 +34,7 @@ sequenceDiagram
 
 | Mécanisme | Effet |
 |---|---|
-| Instantané dans le bucket KV `CORRELATION` (clé `engine`) | Groupes de corrélation, risque cumulé par entité, séquence du dernier événement traité. Écrit **après** l'acquittement d'un lot, au plus toutes les `STATE_SAVE_INTERVAL_SECS` (30 s), et à l'arrêt propre |
+| Instantané dans le bucket KV `CORRELATION` (clé `engine`) | Groupes de corrélation, risque cumulé par entité, état des détections statistiques (lot 10), séquence du dernier événement traité. Écrit **après** l'acquittement d'un lot, au plus toutes les `STATE_SAVE_INTERVAL_SECS` (30 s), et à l'arrêt propre |
 | Reprise au démarrage | Les groupes des règles présentes **et inchangées** sont repris ; un événement de séquence déjà couverte par l'instantané n'est pas recompté |
 | Point de reprise par lot | Si les alertes d'un lot ne peuvent pas être livrées (OpenSearch ou NATS indisponible), l'état revient au point de reprise avant le NAK : la redistribution ne compte pas deux fois |
 | Format versionné (`schema_version`) | Un instantané d'une autre version ou illisible est ignoré (démarrage à vide, journalisé), jamais une cause d'échec |

@@ -1,0 +1,21 @@
+id: 9e1c4b7a-2d60-4f8e-a3b5-6c7d8e9f0a12
+title: Exécutable jamais lancé sur cet hôte
+type: new_term
+level: low
+description: |
+  Un hôte lance un exécutable qu'il n'a jamais lancé (après 24 h d'apprentissage ;
+  un exécutable non revu depuis 30 jours est oublié). Signal faible : une mise à
+  jour ou un nouvel outil en produisent ; un outil d'attaque déposé aussi.
+author: SIEM lab
+tags:
+  - attack.execution
+  - attack.t1204
+references:
+  - https://attack.mitre.org/techniques/T1204/
+falsepositives:
+  - Installation ou mise à jour de logiciel
+input: 4c2a8e61-0f3b-4d97-8a1e-5b6c7d8e9f01   # process_start_any
+group_by: [host.name]
+field: process.executable
+learning_minutes: 1440
+forget_days: 30
