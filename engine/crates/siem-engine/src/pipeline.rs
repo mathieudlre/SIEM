@@ -479,7 +479,12 @@ mod tests {
         p.enrich(&mut alerts).await;
         let elapsed = started.elapsed();
         assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
-        assert!(alerts.iter().all(|a| a.siem.risk_factors.iter().any(|f| f.contains("non consultée"))));
+        assert!(alerts.iter().all(|a| {
+            a.siem
+                .risk_factors
+                .iter()
+                .any(|f| f.contains("non consultée"))
+        }));
     }
 
     /// Lot renvoyé en file : la corrélation revient au point de reprise
@@ -490,7 +495,10 @@ mod tests {
         let mut ev = json!({"@timestamp": "2026-12-20T10:00:00Z", "event": {"category": ["authentication"], "outcome": "failure", "module": "system"}, "source": {"ip": "10.9.9.9"}, "host": {"name": "srv"}});
         p.analyze(&mut ev, 7, Utc::now());
         assert_eq!(p.last_seq(), 7);
-        assert!(p.correlation_groups() > 0, "l'échec doit ouvrir un groupe de bruteforce");
+        assert!(
+            p.correlation_groups() > 0,
+            "l'échec doit ouvrir un groupe de bruteforce"
+        );
         p.rollback(cp);
         assert_eq!(p.last_seq(), 0);
         assert_eq!(p.correlation_groups(), 0);
@@ -500,6 +508,10 @@ mod tests {
         p.restore(snap);
         let mut again = ev.clone();
         p.analyze(&mut again, 9, Utc::now());
-        assert_eq!(p.correlation_groups(), 0, "événement déjà compté avant le redémarrage");
+        assert_eq!(
+            p.correlation_groups(),
+            0,
+            "événement déjà compté avant le redémarrage"
+        );
     }
 }
