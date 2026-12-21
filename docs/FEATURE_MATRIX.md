@@ -35,7 +35,7 @@
 | IaC / Kubernetes | **Lot 13a** : Compose (cible) ; manifestes Kustomize de démonstration (couche applicative), validés en CI et sur un k3s jetable [V] | wazuh-kubernetes, OpenTofu | — | Optionnel : manifestes/Helm de démonstration | P3 | L | Faible |
 | SOAR | 3 actions, 3 modes, journal [V] | Shuffle, Cortex | Actions découplées | Action « collecte de preuves » en lecture seule | P4 | M | Moyen |
 | Multi-tenant | Absent | AiSOC | — | **Non recommandé** pour un lab (YAGNI) | P4 | XL | Faible |
-| Inventaire d'actifs | Liste critique dans `risk.yml` [V] | Security Onion, OpenCTI | — | Fichier d'actifs (criticité, propriétaire, zone) utilisé par le risque | P4 | M | Moyen |
+| Inventaire d'actifs | **Lot 13b** : inventaire versionné (`config/assets/assets.yml`, criticité, responsable) pondérant la priorité de tri ; liste critique du moteur (`risk.yml`) vérifiée cohérente [V] | Security Onion, OpenCTI | — | Fichier d'actifs (criticité, propriétaire, zone) utilisé par le risque | P4 | M | Moyen |
 
 ## 2. Liste priorisée détaillée
 
@@ -125,8 +125,8 @@ Principes non négociables : **l'IA ne détecte pas à la place des règles**, e
 | ID | Amélioration |
 |---|---|
 | P4-1 | Action SOAR « collecte de preuves » (lecture seule, résultats hachés et rattachés à l'incident) |
-| P4-2 | Inventaire d'actifs versionné (criticité, propriétaire, zone) utilisé par le risque et l'IA |
-| P4-3 | Rapports personnalisables (gabarits Markdown) |
+| P4-2 | Inventaire d'actifs versionné (criticité, propriétaire, zone) utilisé par le risque et l'IA — **fait** pour la priorité de tri (lot 13b) ; pas encore pour le risque ni l'IA (DEBT-31) |
+| P4-3 | Rapports personnalisables (gabarits Markdown) — **fait** : rapport SOC périodique, période et sections au choix, JSON ou Markdown (lot 13b) ; pas de gabarit libre |
 | P4-4 | Import STIX/TAXII si une source réelle est disponible |
 | P4-5 | Multi-tenant : **non recommandé** (YAGNI) |
 

@@ -71,6 +71,7 @@ spec:
             - { name: INTERNAL_ADDR, value: "0.0.0.0:9106" }
             - { name: INTERNAL_CLIENT, value: siem-soar }
             - { name: INCIDENT_RULES_FILE, value: /etc/siem/incidents/grouping.yml }
+            - { name: ASSETS_FILE, value: /etc/siem/assets/assets.yml }
             - { name: AI_URL, value: "" }          # assistant désactivé (profil « ai » non déployé ici)
             - { name: API_ADDR, value: "0.0.0.0:9104" }
             - { name: METRICS_ADDR, value: "0.0.0.0:9105" }
@@ -99,6 +100,7 @@ spec:
             - { name: secrets, mountPath: /run/secrets, readOnly: true }
             - { name: tls, mountPath: /etc/siem/tls, readOnly: true }
             - { name: incidents, mountPath: /etc/siem/incidents, readOnly: true }
+            - { name: assets, mountPath: /etc/siem/assets, readOnly: true }
       volumes:
         # mot de passe du propriétaire du schéma : monté dans l'init seulement
         - name: migrate-secrets
@@ -109,6 +111,8 @@ spec:
           secret: { secretName: siem-api-tls, defaultMode: 0440 }
         - name: incidents
           configMap: { name: siem-incident-rules }
+        - name: assets
+          configMap: { name: siem-assets }
 ---
 apiVersion: v1
 kind: Service

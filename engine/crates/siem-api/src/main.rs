@@ -7,6 +7,7 @@
 //! Le service tourne avec un compte PostgreSQL SANS droit de modifier le schéma ;
 //! seul le conteneur de migration utilise le compte propriétaire des tables.
 
+mod assets;
 #[macro_use]
 mod db;
 mod assist;
@@ -16,6 +17,7 @@ mod incident_web;
 mod ingest;
 mod internal;
 mod priority;
+mod report;
 mod search;
 mod soar;
 mod web;
@@ -182,12 +184,21 @@ async fn main() -> Result<()> {
         None => None,
     };
 
+    // Inventaire des actifs (lot 13b) : une erreur de syntaxe arrête le démarrage
+    let assets_file = env_or("ASSETS_FILE", "/etc/siem/assets/assets.yml");
+    let assets = Arc::new(assets::Inventory::load(&assets_file)?);
+    info!(
+        "{} actif(s) inventorié(s) ({assets_file})",
+        assets.assets.len()
+    );
+
     let state = web::AppState {
         db: pool,
         gate,
         os,
         soar,
         assist,
+        assets,
     };
     let listener = tokio::net::TcpListener::bind(env_or("API_ADDR", "0.0.0.0:9104")).await?;
     info!("siem-api à l'écoute");

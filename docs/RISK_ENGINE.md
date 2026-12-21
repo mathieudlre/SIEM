@@ -51,7 +51,13 @@ Vérifié sur le lab (`check_engine.ps1`) : bruteforce SSH puis connexion réuss
 - **Trop d'alertes RBA** : relever `threshold` ou `min_distinct_rules`, raccourcir `half_life_minutes`, ou retirer une entité trop « bruyante » (une passerelle NAT en `source.ip`).
 - **Pas assez** : abaisser `threshold`. Les seuils livrés sont des valeurs de départ pour le lab, pas des valeurs mesurées : les mesures de précision et de rappel viennent au lot 9 ([BENCHMARKS.md](BENCHMARKS.md)).
 
+## 3 bis. Criticité des actifs dans le tri (lot 13b)
+
+Au moment du **tri**, `siem-api` pondère la priorité des alertes ouvertes par la criticité de l'actif visé, lue dans l'inventaire `config/assets/assets.yml` (Detection-as-Code : nom, criticité, responsable, noms d'hôte avec joker `*`) : `low` × 0,8, `medium` × 1, `high` × 1,25, `critical` × 1,5 ; un hôte absent garde × 1 et est signalé « non inventorié ». Le score de risque d'une alerte (§1) n'est pas modifié. `GET /api/assets` liste l'inventaire et les alertes ouvertes par actif ; voir [API.md](API.md) §5 sexies.
+
+La liste `critical_assets.hosts` de `rules/attack/risk.yml` (bonus +10 à la détection) et l'inventaire sont deux fichiers : un test vérifie que chaque hôte critique pour le moteur est inventorié en `critical`. Un actif critique pèse donc deux fois (bonus de risque, puis × 1,5 au tri) ; l'unification est notée DEBT-31.
+
 ## 4. Limites
 
-- Pas de pondération par type d'entité ni par criticité au-delà du bonus « actif critique » du score d'alerte.
+- Pas de pondération par type d’entité ; la criticité graduée des actifs ne sert qu’au tri (§3 bis), pas au score de risque (DEBT-31).
 - Les contributions gardées par entité sont limitées aux 20 plus récentes (explication de l'alerte).

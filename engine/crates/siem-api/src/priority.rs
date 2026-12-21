@@ -9,6 +9,9 @@
 //!   × (0,5 + p) : une règle toujours confirmée monte jusqu'à × 1,5, une règle
 //!   toujours écartée descend vers × 0,5 ; elle n'est JAMAIS masquée.
 //!
+//! - lot 13b : × criticité de l'actif visé (inventaire `config/assets/assets.yml`,
+//!   de × 0,8 à × 1,5 ; × 1,0 pour un hôte non inventorié, signalé comme tel).
+//!
 //! La priorité ne change ni le statut ni le niveau d'une alerte : elle ne sert
 //! qu'à ORDONNER la file de travail, avec son explication affichée.
 
@@ -21,6 +24,7 @@ use serde_json::{Value, json};
 use siem_auth::users::Role;
 use sqlx::{PgPool, Row};
 
+use crate::assets::{Asset, Inventory};
 use crate::db::{self, AlertState, row_to_state};
 use crate::web::{AppState, db_error, require};
 
@@ -59,6 +63,31 @@ pub fn priority(risk: Option<f32>, level: &str, tp: i64, fp: i64) -> (f32, Strin
     (score, why)
 }
 
+/// Pondération par la criticité de l'actif visé (lot 13b)
+pub fn with_asset(
+    score: f32,
+    why: String,
+    host: Option<&str>,
+    asset: Option<&Asset>,
+) -> (f32, String) {
+    match (host, asset) {
+        (_, Some(a)) => {
+            let f = a.criticality.factor();
+            let shown = format!("{f}").replace('.', ",");
+            (
+                (score * f as f32 * 10.0).round() / 10.0,
+                format!(
+                    "{why} ; actif « {} », criticité {} (× {shown})",
+                    a.name,
+                    a.criticality.label()
+                ),
+            )
+        }
+        (Some(h), None) => (score, format!("{why} ; hôte « {h} » non inventorié (× 1)")),
+        (None, None) => (score, why),
+    }
+}
+
 /// Alertes non closes (les plus récentes, 500 au plus) avec l'historique de leur règle
 const OPEN_WITH_HISTORY: &str = concat!(
     "WITH hist AS (SELECT rule_id, \
@@ -75,6 +104,7 @@ const OPEN_WITH_HISTORY: &str = concat!(
 
 pub async fn ranked(
     pool: &PgPool,
+    inventory: &Inventory,
     limit: usize,
 ) -> Result<Vec<(AlertState, f32, String, i64, i64)>, sqlx::Error> {
     let rows = sqlx::query(OPEN_WITH_HISTORY)
@@ -86,6 +116,8 @@ pub async fn ranked(
         let state = row_to_state(r).map_err(|e| sqlx::Error::Decode(e.into()))?;
         let (tp, fp): (i64, i64) = (r.try_get("tp")?, r.try_get("fp")?);
         let (score, why) = priority(state.risk_score, &state.level, tp, fp);
+        let host = state.host_name.as_deref();
+        let (score, why) = with_asset(score, why, host, host.and_then(|h| inventory.lookup(h)));
         out.push((state, score, why, tp, fp));
     }
     // priorité décroissante, puis la plus récente d'abord
@@ -108,7 +140,7 @@ pub async fn list(
     if let Err(r) = require(&st, &headers, Role::Viewer, "GET /api/alerts/priority").await {
         return r;
     }
-    match ranked(&st.db, p.limit.unwrap_or(50).clamp(1, 200)).await {
+    match ranked(&st.db, &st.assets, p.limit.unwrap_or(50).clamp(1, 200)).await {
         Ok(v) => {
             let list: Vec<Value> = v
                 .into_iter()
@@ -117,6 +149,8 @@ pub async fn list(
                     j["priority"] = json!(score);
                     j["priority_explain"] = json!(why);
                     j["rule_history"] = json!({"true_positive": tp, "false_positive_or_benign": fp, "days": HISTORY_DAYS});
+                    j["asset"] = json!(s.host_name.as_deref().and_then(|h| st.assets.lookup(h))
+                        .map(|a| json!({"name": a.name, "criticality": a.criticality, "owner": a.owner})));
                     j
                 })
                 .collect();
@@ -148,6 +182,21 @@ mod tests {
         // une règle souvent écartée, mais de risque élevé, passe encore devant
         // une règle confirmée de risque très faible
         assert!(priority(Some(90.0), "high", 0, 20).0 > priority(Some(25.0), "low", 20, 0).0);
+    }
+
+    #[test]
+    fn asset_criticality_weights_the_priority() {
+        let inv = Inventory::parse(
+            "version: 1\nassets:\n  - {name: DC01, criticality: critical, hosts: [dc01]}\n  - {name: poste, criticality: low, hosts: [wks]}",
+        )
+        .unwrap();
+        let (base, why) = priority(Some(60.0), "high", 0, 0);
+        let (dc, why_dc) = with_asset(base, why.clone(), Some("DC01"), inv.lookup("DC01"));
+        let (wks, _) = with_asset(base, why.clone(), Some("wks"), inv.lookup("wks"));
+        let (unknown, why_u) = with_asset(base, why, Some("x"), inv.lookup("x"));
+        assert_eq!((dc, wks, unknown), (90.0, 48.0, 60.0));
+        assert!(why_dc.contains("criticité critique"), "{why_dc}");
+        assert!(why_u.contains("non inventorié"), "{why_u}");
     }
 
     #[test]
@@ -189,7 +238,7 @@ mod tests {
             .await
             .unwrap();
         }
-        let r = ranked(pool, 10).await.unwrap();
+        let r = ranked(pool, &Inventory::default(), 10).await.unwrap();
         assert_eq!(r.len(), 2, "les alertes closes ne sont pas dans la file");
         assert_eq!(r[0].0.rule_id, "rule-a");
         assert_eq!((r[0].3, r[0].4), (2, 0));

@@ -45,6 +45,8 @@ pub struct AppState {
     pub soar: Arc<crate::soar::SoarClient>,
     /// Assistant SOC (lot 12) : absent si `AI_URL` est vide
     pub assist: Option<Arc<crate::assist::AssistClient>>,
+    /// Inventaire des actifs (lot 13b) : criticité dans la priorisation
+    pub assets: Arc<crate::assets::Inventory>,
 }
 
 pub(crate) fn error(code: StatusCode, msg: &str) -> Response {
@@ -495,6 +497,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/alerts", get(list_alerts))
         // Priorisation par les verdicts (lot 12b) : chemin fixe, prioritaire sur {id}
         .route("/api/alerts/priority", get(crate::priority::list))
+        .route("/api/assets", get(crate::assets::list))
+        .route("/api/reports/soc", get(crate::report::soc))
         .route("/api/alerts/{id}", get(get_alert))
         .route("/api/alerts/{id}/transition", post(transition))
         .route("/api/alerts/{id}/assign", post(assign))
@@ -645,6 +649,7 @@ mod tests {
             os: os(),
             soar: soar_client(),
             assist: None,
+            assets: Default::default(),
         };
         let spec: Value = serde_json::from_str(OPENAPI).unwrap();
         let mut checked = 0;
@@ -689,6 +694,7 @@ mod tests {
             os: os(),
             soar: soar_client(),
             assist: None,
+            assets: Default::default(),
         };
         let (s, h, _) = send(&st, req("GET", "/", None, None)).await;
         assert_eq!(s, StatusCode::SEE_OTHER);
@@ -721,6 +727,7 @@ mod tests {
             os: os(),
             soar: soar_client(),
             assist: None,
+            assets: Default::default(),
         };
         let a = alert("6f1c7c3e-0000-5000-8000-000000000010");
         db::insert_alert(&db.pool, &a).await.unwrap();
@@ -889,6 +896,7 @@ mod tests {
                 &soar.uri(),
             )),
             assist: None,
+            assets: Default::default(),
         };
         let uri = format!("/api/actions/{id}/approve");
         // lecture : viewer suffit
@@ -983,6 +991,7 @@ mod tests {
             os: os(),
             soar: soar_client(),
             assist: None,
+            assets: Default::default(),
         };
         let a = alert("6f1c7c3e-0000-5000-8000-000000000301");
         db::insert_alert(&db.pool, &a).await.unwrap();
