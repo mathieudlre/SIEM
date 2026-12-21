@@ -1,0 +1,11 @@
+# Tableaux de bord versionnés dans le dépôt (config/grafana/dashboards) :
+# modifiables dans l'interface pour essayer, mais la source de vérité reste Git.
+apiVersion: 1
+providers:
+  - name: siem
+    folder: SIEM
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards

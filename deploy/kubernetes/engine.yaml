@@ -1,0 +1,94 @@
+# Moteur de détection : Sigma, corrélation, risque, renseignement (lots 1 à 10).
+# UNE seule réplique et stratégie Recreate : l'état de corrélation est un
+# instantané unique dans NATS KV (lot 8) ; deux moteurs se le disputeraient.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: siem-engine
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: siem-engine
+  labels: { app.kubernetes.io/name: siem-engine }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/name: siem-engine }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: siem-engine }
+    spec:
+      serviceAccountName: siem-engine
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: engine
+          image: siem-lab/engine:dev      # image construite par Compose ; en production : registre et digest
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: NATS_URL, valueFrom: { configMapKeyRef: { name: siem-endpoints, key: NATS_URL } } }
+            - { name: NATS_USER, value: engine }
+            - { name: NATS_CA_FILE, value: /etc/siem/tls/ca.crt }
+            - { name: NATS_CERT_FILE, value: /etc/siem/tls/client.crt }
+            - { name: NATS_KEY_FILE, value: /etc/siem/tls/client.key }
+            - { name: NATS_PASSWORD_FILE, value: /run/secrets/nats_engine_password }
+            - { name: OPENSEARCH_URL, valueFrom: { configMapKeyRef: { name: siem-endpoints, key: OPENSEARCH_URL } } }
+            - { name: OPENSEARCH_USER, value: siem-engine }
+            - { name: OPENSEARCH_PASSWORD_FILE, value: /run/secrets/opensearch_engine_password }
+            - { name: OPENSEARCH_CA_FILE, value: /etc/siem/tls/ca.crt }
+            - { name: SIEM_RULES_ROOT, value: /etc/siem/rules }
+            - { name: METRICS_ADDR, value: "0.0.0.0:9100" }
+            - { name: RUST_LOG, valueFrom: { configMapKeyRef: { name: siem-endpoints, key: RUST_LOG } } }
+            - { name: ABUSEIPDB_API_KEY_FILE, value: /run/secrets/abuseipdb_api_key }
+            - { name: OTX_API_KEY_FILE, value: /run/secrets/otx_api_key }
+            - { name: MISP_API_KEY_FILE, value: /run/secrets/misp_api_key }
+          ports:
+            - { name: metrics, containerPort: 9100 }
+          livenessProbe:
+            exec: { command: ["/usr/local/bin/app", "healthcheck"] }
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 5
+          readinessProbe:
+            exec: { command: ["/usr/local/bin/app", "healthcheck"] }
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: secrets, mountPath: /run/secrets, readOnly: true }
+            - { name: tls, mountPath: /etc/siem/tls, readOnly: true }
+            - { name: rules, mountPath: /etc/siem/rules, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        # créés hors du dépôt (voir README.md) : jamais de secret versionné
+        - name: secrets
+          secret: { secretName: siem-engine-secrets, defaultMode: 0440 }
+        - name: tls
+          secret: { secretName: siem-engine-tls, defaultMode: 0440 }
+        # volume « rules » : ajouté par rules-volume.patch.yaml (généré)
+        - name: tmp
+          emptyDir: { sizeLimit: 16Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: siem-engine-metrics
+  labels: { app.kubernetes.io/name: siem-engine }
+spec:
+  selector: { app.kubernetes.io/name: siem-engine }
+  ports:
+    - { name: metrics, port: 9100, targetPort: metrics }

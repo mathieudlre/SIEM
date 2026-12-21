@@ -62,6 +62,8 @@ cargo run -q -p siemctl -- user add <nom> --role responder
 
 L'ancienne clé `SOAR_API_TOKEN` de `.env` n'est plus lue. Pour Dashboards, des comptes analystes nominatifs se créent avec `./scripts/add_os_user.ps1` (voir [SOAR.md](SOAR.md)).
 
+**Passage au lot 13a.** `./scripts/init_env.ps1` ajoute `GRAFANA_ADMIN_PASSWORD`. Rien ne change sans le profil `observability` ; avec : `docker compose --profile observability up -d grafana`.
+
 **Passage au lot 12b.** Reconstruire les images de `siem-api` (`docker compose build siem-api-migrate`, qui construit `siem-lab/api:dev`) et de `siem-ai` (`docker compose --profile ai build siem-ai`), puis `docker compose --profile ai up -d`. La migration `20261221000001` (recherche tracée dans `ai_analysis`) est appliquée par `siem-api-migrate`. Le fournisseur distant reste **désactivé** : pour l'activer, renseigner `AI_REMOTE_URL`, `AI_REMOTE_MODEL` et `AI_REMOTE_KEY` dans `.env`, puis ajouter `-f docker-compose.yml -f docker-compose.ai-remote.yml` aux commandes Compose (lire d'abord [AI_ENGINE.md](AI_ENGINE.md) §16).
 
 **Passage au lot 12a (assistant SOC).** `./scripts/init_env.ps1` ajoute les réglages `AI_*` et `OLLAMA_CPUS`. Le script d'initialisation des certificats a changé : reconstruire l'image d'initialisation pour que `certs-init` émette le certificat serveur de `siem-ai`, puis installer le modèle (environ 2,5 Go, la seule étape qui a besoin d'Internet) :
@@ -194,6 +196,20 @@ puis `docker compose restart prometheus`.
 
 **Limites :** si Prometheus est arrêté, aucune alerte d'exploitation n'est évaluée (`siem-notify` journalise l'erreur de lecture et ne déclare rien « résolu ») ; un redémarrage de `siem-notify` renotifie les alertes encore en cours ; l'échec d'un snapshot planifié n'est pas encore alerté (DEBT-09).
 
+## 4 bis. Tableaux de bord Grafana (lot 13a, optionnel)
+
+Prometheus suffit pour les alertes ; Grafana ajoute une vue d'exploitation lisible. Profil `observability` :
+
+```powershell
+docker compose --profile observability up -d grafana
+```
+
+http://localhost:3000, compte `admin`, mot de passe `GRAFANA_ADMIN_PASSWORD` (créé par `init_env.ps1`). Le tableau de bord « SIEM — vue d'exploitation » (`config/grafana/dashboards/siem-overview.json`) est provisionné depuis le dépôt et non modifiable dans l'interface : services surveillés, événements par source, alertes par niveau, latence de détection p95, file JetStream, remplissage du stream, événements invalides, erreurs d'écriture, actions SOAR, règles les plus actives. Grafana ne lit que Prometheus ; pas d'accès anonyme ni d'inscription. Vérification : `./scripts/check_observability.ps1`.
+
+## 4 ter. Kubernetes (lot 13a, démonstration)
+
+Manifestes Kustomize de la couche applicative (`siem-engine`, `siem-api`) dans [deploy/kubernetes/](../deploy/kubernetes/README.md) : Pod Security « restricted », NetworkPolicies en refus par défaut, secrets créés hors du dépôt, règles en ConfigMaps. NATS, OpenSearch et PostgreSQL y sont des services externes. Docker Compose reste la cible de référence (ADR-0011).
+
 ## 5. Ports (tous liés à 127.0.0.1)
 
 | Port | Service |
@@ -206,3 +222,4 @@ puis `docker compose restart prometheus`.
 | 9100, 9101 | Métriques du moteur et du notificateur |
 | 9104, 9105 | siem-api : interface de triage et de validation des actions SOAR, API ; métriques |
 | 8025 | Mailpit (emails du lab) |
+| 3000 | Grafana (profil `observability`, compte `admin`, mot de passe `GRAFANA_ADMIN_PASSWORD` de `.env`) |

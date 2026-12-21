@@ -1,0 +1,517 @@
+{
+  "uid": "siem-overview",
+  "title": "SIEM — vue d'exploitation",
+  "tags": [
+    "siem",
+    "lot-13a"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 41,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "editable": false,
+  "graphTooltip": 1,
+  "description": "Métriques Prometheus des services du SIEM (moteur, API, SOAR, notification, Vector). Versionné dans config/grafana/dashboards.",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Services surveillés",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "siem-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "siem-prometheus"
+          },
+          "expr": "up",
+          "legendFormat": "{{job}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "ARRÊTÉ",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "OK",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
+    },
+    {
+      "id": 2,
+      "title": "Événements reçus par seconde, par source",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "siem-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "siem-prometheus"
+          },
+          "expr": "sum by (module) (rate(siem_events_received_total[5m]))",
+          "legendFormat": "{{module}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "eps"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 3,
+      "title": "Alertes par niveau (par heure)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "siem-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "siem-prometheus"
+          },
+          "expr": "sum by (level) (increase(siem_alerts_total[1h]))",
+          "legendFormat": "{{level}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 4,
+      "title": "Latence de détection (p95)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "siem-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "siem-prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(siem_detection_duration_seconds_bucket[5m])))",
+          "legendFormat": "détection p95"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "siem-prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(siem_event_lag_seconds_bucket[5m])))",
+          "legendFormat": "retard événement p95"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 5,
+      "title": "File d'attente du moteur (JetStream)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "siem-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "siem-prometheus"
+          },
+          "expr": "siem_consumer_pending",
+          "legendFormat": "en attente"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "siem-prometheus"
+          },
+          "expr": "siem_consumer_ack_pending",
+          "legendFormat": "non acquittés"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 6,
+      "title": "Remplissage du stream EVENTS",
+      "type": "gauge",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "siem-prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 12,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "siem-prometheus"
+          },
+          "expr": "max(siem_events_stream_bytes) / max(siem_events_stream_max_bytes)",
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.7
+              },
+              {
+                "color": "red",
+                "value": 0.9
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 7,
+      "title": "Événements invalides (DLQ) par raison, par heure",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "siem-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "siem-prometheus"
+          },
+          "expr": "sum by (reason) (increase(siem_events_invalid_total[1h]))",
+          "legendFormat": "{{reason}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 8,
+      "title": "Erreurs d'écriture et de notification (par heure)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "siem-prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 20,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "siem-prometheus"
+          },
+          "expr": "sum by (output) (increase(siem_output_errors_total[1h]))",
+          "legendFormat": "sortie {{output}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "siem-prometheus"
+          },
+          "expr": "sum(increase(siem_audit_write_errors_total[1h]))",
+          "legendFormat": "journal d'audit"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "siem-prometheus"
+          },
+          "expr": "sum(siem_api_workflow_unsynced)",
+          "legendFormat": "statuts non recopiés"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 9,
+      "title": "Actions de réponse (SOAR) par statut, 24 h",
+      "type": "bargauge",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "siem-prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 20,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "siem-prometheus"
+          },
+          "expr": "sum by (status) (increase(siem_soar_actions_total[24h]))",
+          "legendFormat": "{{status}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "displayMode": "basic",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
+    },
+    {
+      "id": 10,
+      "title": "Règles les plus actives (24 h)",
+      "type": "table",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "siem-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 16,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "siem-prometheus"
+          },
+          "expr": "topk(10, sum by (rule) (increase(siem_alerts_total[24h])))",
+          "legendFormat": "",
+          "format": "table",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {},
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "rule": "Règle",
+              "Value": "Alertes (24 h)"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "title": "Corrélation et risque",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "siem-prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 28,
+        "w": 8,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "siem-prometheus"
+          },
+          "expr": "sum(siem_correlation_groups)",
+          "legendFormat": "groupes de corrélation"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "siem-prometheus"
+          },
+          "expr": "sum(siem_rba_entities)",
+          "legendFormat": "entités à risque suivies"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "siem-prometheus"
+          },
+          "expr": "sum(siem_statistical_groups)",
+          "legendFormat": "groupes statistiques"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {}
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+# Adresses des services externes : à adapter au déploiement visé.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: siem-endpoints
+data:
+  NATS_URL: tls://nats.siem-data.svc:4222
+  OPENSEARCH_URL: https://opensearch.siem-data.svc:9200
+  PG_HOST: postgres.siem-data.svc
+  SOAR_URL: https://siem-soar.siem-data.svc:9102
+  RUST_LOG: info

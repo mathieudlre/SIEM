@@ -32,7 +32,7 @@
 | Assistant SOC / résumé | **Lots 12a et 12b** : résumés vérifiés et cités, recherche en langage naturel par plan vérifié, priorisation par les verdicts, fournisseur distant pseudonymisé (optionnel) [V] | Ollama, Sentora, AiSOC | LLM local, traçabilité, validation humaine | Service IA en lecture seule, sorties JSON validées, citations d'événements | P2 | L | Élevé |
 | Évaluation IA | **Lots 11 et 12a** : UEBA sur données synthétiques, assistant face à 20 injections [V] | autosiem (scénarios d'évaluation) | Jeu d'évaluation versionné | Scénarios synthétiques + tests d'injection de prompt | P2 | M | Moyen |
 | Benchmarks | Aucun [V] | — | Protocole reproductible | Générateur de charge + `docs/BENCHMARKS.md` | P3 | M | Moyen |
-| IaC / Kubernetes | Compose seul [V] | wazuh-kubernetes, OpenTofu | — | Optionnel : manifestes/Helm de démonstration | P3 | L | Faible |
+| IaC / Kubernetes | **Lot 13a** : Compose (cible) ; manifestes Kustomize de démonstration (couche applicative), validés en CI et sur un k3s jetable [V] | wazuh-kubernetes, OpenTofu | — | Optionnel : manifestes/Helm de démonstration | P3 | L | Faible |
 | SOAR | 3 actions, 3 modes, journal [V] | Shuffle, Cortex | Actions découplées | Action « collecte de preuves » en lecture seule | P4 | M | Moyen |
 | Multi-tenant | Absent | AiSOC | — | **Non recommandé** pour un lab (YAGNI) | P4 | XL | Faible |
 | Inventaire d'actifs | Liste critique dans `risk.yml` [V] | Security Onion, OpenCTI | — | Fichier d'actifs (criticité, propriétaire, zone) utilisé par le risque | P4 | M | Moyen |
@@ -115,10 +115,10 @@ Principes non négociables : **l'IA ne détecte pas à la place des règles**, e
 
 | ID | Amélioration |
 |---|---|
-| P3-1 | Images épinglées par **digest**, SBOM (Syft ou `cargo cyclonedx`) publiées en artefacts de CI |
+| P3-1 | Images épinglées par **digest**, SBOM (Syft ou `cargo cyclonedx`) publiées en artefacts de CI — **fait** : digests (lot 1), SBOM CycloneDX par image et des dépendances Rust et Python en artefacts (lot 13a) |
 | P3-2 | Protocole de benchmark (EPS, latences, perte, ressources) et générateur de charge synthétique ; résultats **mesurés** seulement |
-| P3-3 | Dashboard Grafana « santé de la plateforme » (optionnel ; Prometheus suffit) |
-| P3-4 | Kubernetes : manifestes ou chart Helm de démonstration, **sans** en faire la cible principale ; IaC en OpenTofu si un déploiement cloud est visé |
+| P3-3 | Dashboard Grafana « santé de la plateforme » (optionnel ; Prometheus suffit) — **fait** (lot 13a, profil `observability`) |
+| P3-4 | Kubernetes : manifestes ou chart Helm de démonstration, **sans** en faire la cible principale ; IaC en OpenTofu si un déploiement cloud est visé — **fait** pour la couche applicative (lot 13a) ; pas d'IaC cloud (aucun déploiement visé) |
 
 ### P4 — Fonctionnalités avancées
 

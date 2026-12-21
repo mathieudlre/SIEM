@@ -8,6 +8,17 @@ Les phases 0 à 7 ont été reconstituées à partir de l'historique Git.
 ### Correctif — PostgreSQL revient à la version 17
 - La mise à jour automatique vers `postgres:19-alpine` (PR #34) empêchait PostgreSQL de démarrer, même sur une installation neuve : à partir de la 18, l'image attend un volume monté sur `/var/lib/postgresql`, et une base 17 existante exige une migration `pg_upgrade`. Retour à `postgres:17-alpine` (version de la CI) ; Dependabot ne propose plus de version majeure de PostgreSQL (DEBT-28).
 
+### Lot 13a — Cloud et DevSecOps
+#### Ajouté
+- **Grafana** (profil `observability`) : image officielle épinglée, source Prometheus en lecture seule, tableau de bord « SIEM — vue d'exploitation » versionné (11 panneaux, 17 requêtes) et non modifiable ; 127.0.0.1 seulement, sans accès anonyme ; mot de passe admin en secret (`GRAFANA_ADMIN_PASSWORD`). `scripts/check_observability.ps1`.
+- **SBOM** CycloneDX publiées en artefacts de CI : une par image, et celles des dépendances Rust (`Cargo.lock`) et Python.
+- **Kubernetes (démonstration)** : manifestes Kustomize de `siem-engine` et `siem-api` (`deploy/kubernetes/`) : Pod Security « restricted », non root, lecture seule, aucune capacité, NetworkPolicies en refus par défaut, secrets hors du dépôt, règles en ConfigMaps générées (`sync-rules.sh`). Job CI « kubernetes » (règles synchronisées, rendu, kubeconform).
+- CI : validation des profils `ai` et `observability` et de la surcharge du fournisseur distant.
+#### Vérifié
+- Lab : Grafana sain, accès anonyme refusé (401), 17 requêtes valides dont 15 avec des données. Manifestes : 26 ressources valides (kubeconform, Kubernetes 1.38) ; sur un k3s 1.37 jetable, ressources acceptées, pods admis sous `restricted`, pod privilégié refusé.
+#### Limites
+- Kubernetes non déployé de bout en bout (images non publiées, données externes absentes du cluster de test) ; une réplique de chaque service.
+
 ### Lot 12b — Priorisation, recherche en langage naturel, fournisseur distant
 #### Ajouté
 - **Priorisation** (`GET /api/alerts/priority`, dès `viewer`) : alertes ouvertes classées par risque × (0,5 + précision passée de la règle), précision lissée sur les verdicts des 90 derniers jours ; chaque priorité est expliquée ; aucun statut ni niveau modifié. Option « priorité » dans l'interface.

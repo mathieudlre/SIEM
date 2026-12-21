@@ -1,0 +1,13 @@
+# Source de données unique, en lecture seule (lot 13a). Grafana ne lit que
+# Prometheus : pas d'accès à OpenSearch ni à PostgreSQL (moindre privilège).
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: siem-prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 15s

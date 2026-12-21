@@ -1,0 +1,123 @@
+# siem-api : seul point d'entrée humain (ADR-0005) : triage, incidents, SOAR,
+# assistant. UNE réplique : sessions en mémoire (DEBT-16) ; plusieurs réplicas
+# exigeraient des sessions partagées ou une affinité de session.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: siem-api
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: siem-api
+  labels: { app.kubernetes.io/name: siem-api }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: siem-api }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: siem-api }
+    spec:
+      serviceAccountName: siem-api
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        # migrations PostgreSQL avec le compte propriétaire du schéma (siem_migrate)
+        - name: migrate
+          image: siem-lab/api:dev
+          imagePullPolicy: IfNotPresent
+          args: ["migrate"]
+          env:
+            - { name: PG_HOST, valueFrom: { configMapKeyRef: { name: siem-endpoints, key: PG_HOST } } }
+            - { name: PG_USER, value: siem_migrate }
+            - { name: PG_PASSWORD_FILE, value: /run/secrets/pg_migrate_password }
+          resources:
+            requests: { cpu: 50m, memory: 32Mi }
+            limits: { memory: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: migrate-secrets, mountPath: /run/secrets, readOnly: true }
+      containers:
+        - name: api
+          image: siem-lab/api:dev         # image construite par Compose ; en production : registre et digest
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: PG_HOST, valueFrom: { configMapKeyRef: { name: siem-endpoints, key: PG_HOST } } }
+            - { name: PG_USER, value: siem_api }
+            - { name: PG_PASSWORD_FILE, value: /run/secrets/pg_api_password }
+            - { name: OPENSEARCH_URL, valueFrom: { configMapKeyRef: { name: siem-endpoints, key: OPENSEARCH_URL } } }
+            - { name: OPENSEARCH_USER, value: siem-api }
+            - { name: OPENSEARCH_PASSWORD_FILE, value: /run/secrets/opensearch_api_password }
+            - { name: OPENSEARCH_CA_FILE, value: /etc/siem/tls/ca.crt }
+            - { name: NATS_URL, valueFrom: { configMapKeyRef: { name: siem-endpoints, key: NATS_URL } } }
+            - { name: NATS_USER, value: api }
+            - { name: NATS_PASSWORD_FILE, value: /run/secrets/nats_api_password }
+            - { name: NATS_CA_FILE, value: /etc/siem/tls/ca.crt }
+            - { name: NATS_CERT_FILE, value: /etc/siem/tls/client.crt }
+            - { name: NATS_KEY_FILE, value: /etc/siem/tls/client.key }
+            - { name: SIEM_USERS_FILE, value: /run/secrets/siem_users }
+            - { name: API_TLS_DIR, value: /etc/siem/tls }
+            - { name: SOAR_URL, valueFrom: { configMapKeyRef: { name: siem-endpoints, key: SOAR_URL } } }
+            - { name: INTERNAL_ADDR, value: "0.0.0.0:9106" }
+            - { name: INTERNAL_CLIENT, value: siem-soar }
+            - { name: INCIDENT_RULES_FILE, value: /etc/siem/incidents/grouping.yml }
+            - { name: AI_URL, value: "" }          # assistant désactivé (profil « ai » non déployé ici)
+            - { name: API_ADDR, value: "0.0.0.0:9104" }
+            - { name: METRICS_ADDR, value: "0.0.0.0:9105" }
+            - { name: RUST_LOG, valueFrom: { configMapKeyRef: { name: siem-endpoints, key: RUST_LOG } } }
+          ports:
+            - { name: http, containerPort: 9104 }
+            - { name: metrics, containerPort: 9105 }
+            - { name: internal, containerPort: 9106 }
+          livenessProbe:
+            exec: { command: ["/usr/local/bin/app", "healthcheck"] }
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 5
+          readinessProbe:
+            exec: { command: ["/usr/local/bin/app", "healthcheck"] }
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: secrets, mountPath: /run/secrets, readOnly: true }
+            - { name: tls, mountPath: /etc/siem/tls, readOnly: true }
+            - { name: incidents, mountPath: /etc/siem/incidents, readOnly: true }
+      volumes:
+        # mot de passe du propriétaire du schéma : monté dans l'init seulement
+        - name: migrate-secrets
+          secret: { secretName: siem-api-migrate-secrets, defaultMode: 0440 }
+        - name: secrets
+          secret: { secretName: siem-api-secrets, defaultMode: 0440 }
+        - name: tls
+          secret: { secretName: siem-api-tls, defaultMode: 0440 }
+        - name: incidents
+          configMap: { name: siem-incident-rules }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: siem-api
+  labels: { app.kubernetes.io/name: siem-api }
+spec:
+  selector: { app.kubernetes.io/name: siem-api }
+  ports:
+    - { name: http, port: 9104, targetPort: http }
+    - { name: metrics, port: 9105, targetPort: metrics }
+    - { name: internal, port: 9106, targetPort: internal }
