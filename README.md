@@ -36,6 +36,7 @@ La suite est organisée en **lots** (audit, architecture cible et roadmap dans [
 | 11 | UEBA (profil `ai`, optionnel) : service Python `siem-ai`, agrégats horaires d'authentification par compte, PyOD ECOD, anomalies publiées comme événements puis transformées en alertes `low` expliquées par une règle Sigma ; évaluation synthétique : précision 94,7 %, rappel 75,0 % | ✅ |
 | 12a | Assistant SOC (profil `ai`) : résumé d'alerte ou d'incident par un modèle local (Ollama, `qwen3:4b`), contexte construit en lecture seule par `siem-api`, réponse vérifiée (schéma, citations, ancrage), tracée et sans aucun effet ; évaluation face à 20 injections de prompt | ✅ |
 | 12b | Priorisation des alertes ouvertes par la précision passée de chaque règle (calcul déterministe et expliqué) ; recherche en langage naturel : le modèle propose un plan vérifié, `siem-api` lance la recherche bornée ; fournisseur distant optionnel, désactivé par défaut, avec pseudonymisation | ✅ |
+| 13a | Cloud et DevSecOps : Grafana provisionné (profil `observability`, tableau de bord d'exploitation versionné), SBOM CycloneDX en artefacts de CI, manifestes Kubernetes durcis de démonstration (Pod Security « restricted », NetworkPolicies, règles en ConfigMaps) | ✅ |
 
 ## Architecture
 
@@ -372,6 +373,8 @@ Détails et évaluation : [docs/AI_ENGINE.md](docs/AI_ENGINE.md). Vérification 
 
 - **Sauvegardes** : un snapshot des index `siem-*` chaque nuit (03:00 UTC) dans le volume `snapshots`, et un `pg_dump` quotidien de PostgreSQL (service `pg-backup`, volume `pg-backups`), 14 jours conservés. À la demande : `./scripts/backup.ps1` (les deux) ; restauration **sans rien écraser** : `./scripts/restore.ps1 -Snapshot <nom>` et `./scripts/restore_postgres.ps1 -Dump <fichier>`. Vérification complète : `./scripts/check_backup.ps1`.
 - **Alertes d'exploitation** : 15 règles Prometheus (service injoignable, moteur arrêté, stream presque plein, latence, échecs d'écriture ou de notification, capteur muet…), envoyées par `siem-notify` sur les canaux habituels, au déclenchement puis à la résolution. Liste en cours : http://localhost:9090/alerts.
+- **Tableaux de bord** (optionnel) : `docker compose --profile observability up -d grafana`, puis http://localhost:3000 (compte `admin`, mot de passe `GRAFANA_ADMIN_PASSWORD` de `.env`) : vue d'exploitation provisionnée depuis le dépôt.
+- **Kubernetes** (démonstration) : manifestes durcis de la couche applicative dans [deploy/kubernetes/](deploy/kubernetes/README.md) ; Compose reste la cible.
 
 Détails, copie hors du poste et liste des alertes : [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 

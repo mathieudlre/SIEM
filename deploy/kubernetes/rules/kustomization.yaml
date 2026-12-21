@@ -1,0 +1,61 @@
+# FICHIER GÉNÉRÉ par deploy/kubernetes/sync-rules.sh : ne pas modifier à la main.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+configMapGenerator:
+  - name: rules-attack
+    files:
+      - ../../../rules/attack/enterprise-attack.json
+      - ../../../rules/attack/risk.yml
+  - name: rules-intel
+    files:
+      - ../../../rules/intel/local_iocs.yml
+  - name: rules-mappings
+    files:
+      - ../../../rules/mappings/ecs.yml
+      - ../../../rules/mappings/logsources.yml
+  - name: rules-sigma-cloud
+    files:
+      - ../../../rules/sigma/cloud/aws_cloudtrail_disable_logging.yml
+      - ../../../rules/sigma/cloud/m365_inbox_forwarding_rule.yml
+  - name: rules-sigma-correlation
+    files:
+      - ../../../rules/sigma/correlation/corr_bruteforce_auth.yml
+      - ../../../rules/sigma/correlation/corr_bruteforce_then_success.yml
+      - ../../../rules/sigma/correlation/corr_port_scan.yml
+  - name: rules-sigma-generic
+    files:
+      - ../../../rules/sigma/generic/auth_failure_any.yml
+      - ../../../rules/sigma/generic/auth_success_any.yml
+      - ../../../rules/sigma/generic/firewall_connection_denied.yml
+      - ../../../rules/sigma/generic/process_start_any.yml
+  - name: rules-sigma-intel
+    files:
+      - ../../../rules/sigma/intel/ti_auth_success_from_malicious_ip.yml
+      - ../../../rules/sigma/intel/ti_malicious_domain.yml
+      - ../../../rules/sigma/intel/ti_malicious_file_hash.yml
+      - ../../../rules/sigma/intel/ti_outbound_to_malicious_ip.yml
+  - name: rules-sigma-linux
+    files:
+      - ../../../rules/sigma/linux/lnx_download_pipe_shell.yml
+      - ../../../rules/sigma/linux/lnx_shadow_file_read.yml
+      - ../../../rules/sigma/linux/lnx_ssh_auth_failure.yml
+  - name: rules-sigma-network
+    files:
+      - ../../../rules/sigma/network/net_ids_scan_alert.yml
+  - name: rules-sigma-ueba
+    files:
+      - ../../../rules/sigma/ueba/ueba_behavior_anomaly.yml
+  - name: rules-sigma-web
+    files:
+      - ../../../rules/sigma/web/web_scanner_user_agent.yml
+  - name: rules-sigma-windows
+    files:
+      - ../../../rules/sigma/windows/win_lsass_dump_comsvcs.yml
+      - ../../../rules/sigma/windows/win_powershell_encoded_command.yml
+      - ../../../rules/sigma/windows/win_user_account_created.yml
+  - name: rules-statistical
+    files:
+      - ../../../rules/statistical/stat_auth_failure_spike_per_account.yml
+      - ../../../rules/statistical/stat_new_executable_on_host.yml
+      - ../../../rules/statistical/stat_new_source_ip_for_account.yml
+      - ../../../rules/statistical/stat_ssh_failure_spike_per_host.yml

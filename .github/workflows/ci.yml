@@ -23,6 +23,8 @@ env:
   TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
   GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
   PROMETHEUS_IMAGE: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+  KUBECTL_IMAGE: registry.k8s.io/kubectl:v1.38.0@sha256:7e9c684fa950b451d3e0a1a70f58ed5896873280819abdf83987bddbac65e9c5
+  KUBECONFORM_IMAGE: ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e
 
 jobs:
   rust:
@@ -76,7 +78,7 @@ jobs:
       - run: cargo test --locked -p siem-api
 
   dependencies:
-    name: Dépendances Rust (avis, licences, sources)
+    name: Dépendances (avis, licences, sources, SBOM)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -86,6 +88,21 @@ jobs:
         with:
           manifest-path: engine/Cargo.toml
           command: check
+      # SBOM des dépendances déclarées (lot 13a) : les binaires Rust n'embarquent pas
+      # leur liste de crates, l'inventaire vient donc de Cargo.lock et de requirements.
+      - name: SBOM des dépendances (CycloneDX)
+        run: |
+          mkdir -p sbom
+          for src in engine ai; do
+            docker run --rm -v "$PWD/$src:/src:ro" -v "$PWD/sbom:/out" "$TRIVY_IMAGE" \
+              fs --format cyclonedx --output "/out/$src-dependencies.cdx.json" /src
+            test -s "sbom/$src-dependencies.cdx.json"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-dependencies
+          path: sbom/
+          if-no-files-found: error
 
   # siem-ai (lot 11) : tests pytest dans l'étape « test » de l'image (mêmes
   # dépendances épinglées que l'image finale), puis avis de sécurité PyPI.
@@ -152,7 +169,32 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: docker compose --env-file .env.example config --quiet
+      - name: Profils et surcharges
+        run: |
+          docker compose --env-file .env.example config --quiet
+          docker compose --env-file .env.example --profile ai --profile observability config --quiet
+          AI_REMOTE_URL=https://api.example.test/v1 AI_REMOTE_MODEL=m AI_REMOTE_KEY=k \
+            docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.ai-remote.yml --profile ai config --quiet
+
+  # Démonstration Kubernetes (lot 13a) : règles synchronisées, rendu Kustomize,
+  # validation des schémas. (Le dry-run sur un vrai serveur d'API est manuel :
+  # deploy/kubernetes/README.md.)
+  kubernetes:
+    name: Manifestes Kubernetes (rendu et schémas)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Règles synchronisées avec rules/
+        run: |
+          bash deploy/kubernetes/sync-rules.sh
+          git diff --exit-code -- deploy/kubernetes
+      - name: Rendu et validation
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" -w /repo "$KUBECTL_IMAGE" \
+            kustomize --load-restrictor LoadRestrictionsNone deploy/kubernetes > rendered.yaml
+          docker run --rm -i "$KUBECONFORM_IMAGE" -strict -summary -kubernetes-version 1.38.0 - < rendered.yaml
 
   secrets:
     name: Secrets versionnés (gitleaks)
@@ -194,3 +236,17 @@ jobs:
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
             image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
             "siem-ci/${{ matrix.name }}:${{ github.sha }}"
+      # SBOM CycloneDX de l'image (lot 13a) : inventaire des paquets et dépendances,
+      # publié comme artefact de la CI (90 jours) pour audit et suivi des CVE.
+      - name: SBOM (CycloneDX)
+        run: |
+          mkdir -p sbom
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/sbom:/out" "$TRIVY_IMAGE" \
+            image --format cyclonedx --output "/out/${{ matrix.name }}.cdx.json" \
+            "siem-ci/${{ matrix.name }}:${{ github.sha }}"
+          test -s "sbom/${{ matrix.name }}.cdx.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ matrix.name }}
+          path: sbom/${{ matrix.name }}.cdx.json
+          if-no-files-found: error

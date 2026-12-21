@@ -1,0 +1,11 @@
+# Pod Security Admission « restricted » imposée : tout pod non conforme
+# (root, capacités, élévation de privilèges, profil seccomp absent) est refusé.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: siem
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted

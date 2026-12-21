@@ -777,6 +777,48 @@ services:
     restart: unless-stopped
     logging: *default-logging
 
+  # Grafana (lot 13a, profil « observability ») : tableaux de bord d'exploitation
+  # provisionnés depuis le dépôt, lecture seule de Prometheus, aucun autre accès.
+  grafana:
+    image: grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
+    container_name: siem-grafana
+    profiles: [observability]
+    <<: *hardened
+    # Pas de read_only : Compose refuse les secrets « environment » sur un service en lecture seule
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD__FILE=/run/secrets/grafana_admin_password
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_AUTH_ANONYMOUS_ENABLED=false
+      - GF_ANALYTICS_REPORTING_ENABLED=false
+      - GF_ANALYTICS_CHECK_FOR_UPDATES=false
+      - GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES=false
+      - GF_NEWS_NEWS_FEED_ENABLED=false
+      - GF_PLUGINS_PREINSTALL_DISABLED=true
+      - GF_SECURITY_COOKIE_SAMESITE=strict
+      - GF_SECURITY_DISABLE_GRAVATAR=true
+      - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/var/lib/grafana/dashboards/siem-overview.json
+    secrets:
+      - grafana_admin_password
+    volumes:
+      - ./config/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./config/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      prometheus:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    mem_limit: 256m
+    ports:
+      - "127.0.0.1:3000:3000"
+    networks: [siem]
+    restart: unless-stopped
+    logging: *default-logging
+
   # ---------------------------------------------------------------------------
   # Lab : victime Linux et attaquant (réseau isolé)
   # ---------------------------------------------------------------------------
@@ -906,6 +948,7 @@ volumes:
   pg-backups:                 # sauvegardes pg_dump (lot 6b)
   ai-models:                  # modèles UEBA de siem-ai (lot 11)
   ollama-models:              # modèle de langage local de l'assistant (lot 12)
+  grafana-data:               # état de Grafana (sessions, préférences), lot 13a
 
 # Secrets Compose alimentés par les variables de .env, montés en fichiers
 # dans /run/secrets/ des seuls services qui les déclarent.
@@ -944,6 +987,8 @@ secrets:
   # créé vide par scripts/init_env.ps1. Relu par siem-soar quand il change.
   siem_users:
     file: ./secrets/siem-users.yml
+  grafana_admin_password:     # lot 13a, profil observability
+    environment: GRAFANA_ADMIN_PASSWORD
   # Plan de contrôle (lot 6)
   pg_admin_password:
     environment: POSTGRES_ADMIN_PASSWORD

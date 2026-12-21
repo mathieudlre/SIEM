@@ -1,0 +1,73 @@
+# Flux réseau (lot 13a) : tout est REFUSÉ par défaut, puis ouvert flux par flux.
+# Les services de données vivent dans l'espace de noms « siem-data » (à adapter).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: siem-engine
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: siem-engine } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:   # métriques, pour Prometheus seulement
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } }
+      ports: [{ protocol: TCP, port: 9100 }]
+  egress:
+    - to:     # NATS et OpenSearch
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: siem-data } }
+      ports:
+        - { protocol: TCP, port: 4222 }
+        - { protocol: TCP, port: 9200 }
+    - to:     # sources de renseignement (AbuseIPDB, OTX), si leurs clés sont fournies
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
+      ports: [{ protocol: TCP, port: 443 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: siem-api
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: siem-api } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:   # interface et API, derrière le contrôleur d'entrée
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx } }
+      ports: [{ protocol: TCP, port: 9104 }]
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } }
+      ports: [{ protocol: TCP, port: 9105 }]
+    - from:   # faits du SOAR (TLS mutuel, client « siem-soar » seul)
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: siem-data } }
+      ports: [{ protocol: TCP, port: 9106 }]
+  egress:
+    - to:     # PostgreSQL, OpenSearch, NATS, SOAR
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: siem-data } }
+      ports:
+        - { protocol: TCP, port: 5432 }
+        - { protocol: TCP, port: 9200 }
+        - { protocol: TCP, port: 4222 }
+        - { protocol: TCP, port: 9102 }

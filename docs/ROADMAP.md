@@ -141,6 +141,7 @@ Chaque lot se termine par : tests exécutés et verts, documentation à jour, en
 
 ### Lot 13 — Cloud et avancé (optionnel)
 - Manifestes Kubernetes / Helm de démonstration du socle ; SBOM publiées ; Grafana provisionné ; action « collecte de preuves » ; inventaire d'actifs ; rapports personnalisables ; import STIX/TAXII si une source réelle existe.
+- **Réalisé en partie (lot 13a, 2026-12-21)** : Grafana provisionné (profil `observability`), SBOM CycloneDX en artefacts de CI, manifestes Kustomize durcis de la couche applicative (voir [deploy/kubernetes/](../deploy/kubernetes/README.md) et ADR-0011). **Lot 13b** : inventaire d'actifs et criticité dans la priorisation, rapport SOC périodique. **Non retenus** : import STIX/TAXII (aucune source réelle disponible, condition de la roadmap) ; action « collecte de preuves » sur l'agent (exécution de commandes sur un hôte : risque élevé pour un lot optionnel, à reprendre avec une liste fermée de collectes en lecture seule).
 
 ## 4. Améliorations rapides vs structurantes
 

@@ -18,3 +18,10 @@ Kubernetes comme cible principale : complexité d'exploitation disproportionnée
 
 ## Validation
 `docker compose --profile ... config` valide en CI ; démarrage à froid documenté et chronométré (mesure réelle, dans BENCHMARKS.md).
+
+## Mise en œuvre (lot 13a, 2026-12-21)
+- **Profil `observability`** : Grafana 13.4 (image officielle épinglée par digest), provisionné depuis le dépôt (source Prometheus en lecture seule, tableau de bord versionné et non modifiable), écoute sur 127.0.0.1, sans accès anonyme ni inscription.
+- **Kubernetes** : manifestes **Kustomize** plutôt qu'un chart Helm : une seule configuration à démontrer, pas de gabarits à maintenir. Périmètre réduit à la couche applicative (`siem-engine`, `siem-api`) ; NATS, OpenSearch et PostgreSQL sont supposés externes (services managés), ce qui correspond à un déploiement cloud réaliste et évite de rejouer l'initialisation de la sécurité d'OpenSearch dans le cluster. Une réplique de chaque (état de corrélation unique, sessions en mémoire) : pas de scalabilité horizontale promise.
+- **Validation** : rendu et schémas en CI ; dry-run et admission Pod Security vérifiés à la main sur un k3s jetable. Pas de déploiement de bout en bout.
+- **Pas d'IaC cloud** (OpenTofu) : aucun déploiement cloud n'est visé ; ce serait de la technologie ajoutée pour enrichir la pile.
+- **SBOM** CycloneDX générées par Trivy (déjà utilisé) plutôt que Syft : un outil de moins.

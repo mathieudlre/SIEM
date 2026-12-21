@@ -1,0 +1,82 @@
+# FICHIER GÉNÉRÉ par deploy/kubernetes/sync-rules.sh : ne pas modifier à la main.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: siem-engine
+spec:
+  template:
+    spec:
+      volumes:
+        - name: rules
+          projected:
+            sources:
+              - configMap:
+                  name: rules-attack
+                  items:
+                    - { key: enterprise-attack.json, path: attack/enterprise-attack.json }
+                    - { key: risk.yml, path: attack/risk.yml }
+              - configMap:
+                  name: rules-intel
+                  items:
+                    - { key: local_iocs.yml, path: intel/local_iocs.yml }
+              - configMap:
+                  name: rules-mappings
+                  items:
+                    - { key: ecs.yml, path: mappings/ecs.yml }
+                    - { key: logsources.yml, path: mappings/logsources.yml }
+              - configMap:
+                  name: rules-sigma-cloud
+                  items:
+                    - { key: aws_cloudtrail_disable_logging.yml, path: sigma/cloud/aws_cloudtrail_disable_logging.yml }
+                    - { key: m365_inbox_forwarding_rule.yml, path: sigma/cloud/m365_inbox_forwarding_rule.yml }
+              - configMap:
+                  name: rules-sigma-correlation
+                  items:
+                    - { key: corr_bruteforce_auth.yml, path: sigma/correlation/corr_bruteforce_auth.yml }
+                    - { key: corr_bruteforce_then_success.yml, path: sigma/correlation/corr_bruteforce_then_success.yml }
+                    - { key: corr_port_scan.yml, path: sigma/correlation/corr_port_scan.yml }
+              - configMap:
+                  name: rules-sigma-generic
+                  items:
+                    - { key: auth_failure_any.yml, path: sigma/generic/auth_failure_any.yml }
+                    - { key: auth_success_any.yml, path: sigma/generic/auth_success_any.yml }
+                    - { key: firewall_connection_denied.yml, path: sigma/generic/firewall_connection_denied.yml }
+                    - { key: process_start_any.yml, path: sigma/generic/process_start_any.yml }
+              - configMap:
+                  name: rules-sigma-intel
+                  items:
+                    - { key: ti_auth_success_from_malicious_ip.yml, path: sigma/intel/ti_auth_success_from_malicious_ip.yml }
+                    - { key: ti_malicious_domain.yml, path: sigma/intel/ti_malicious_domain.yml }
+                    - { key: ti_malicious_file_hash.yml, path: sigma/intel/ti_malicious_file_hash.yml }
+                    - { key: ti_outbound_to_malicious_ip.yml, path: sigma/intel/ti_outbound_to_malicious_ip.yml }
+              - configMap:
+                  name: rules-sigma-linux
+                  items:
+                    - { key: lnx_download_pipe_shell.yml, path: sigma/linux/lnx_download_pipe_shell.yml }
+                    - { key: lnx_shadow_file_read.yml, path: sigma/linux/lnx_shadow_file_read.yml }
+                    - { key: lnx_ssh_auth_failure.yml, path: sigma/linux/lnx_ssh_auth_failure.yml }
+              - configMap:
+                  name: rules-sigma-network
+                  items:
+                    - { key: net_ids_scan_alert.yml, path: sigma/network/net_ids_scan_alert.yml }
+              - configMap:
+                  name: rules-sigma-ueba
+                  items:
+                    - { key: ueba_behavior_anomaly.yml, path: sigma/ueba/ueba_behavior_anomaly.yml }
+              - configMap:
+                  name: rules-sigma-web
+                  items:
+                    - { key: web_scanner_user_agent.yml, path: sigma/web/web_scanner_user_agent.yml }
+              - configMap:
+                  name: rules-sigma-windows
+                  items:
+                    - { key: win_lsass_dump_comsvcs.yml, path: sigma/windows/win_lsass_dump_comsvcs.yml }
+                    - { key: win_powershell_encoded_command.yml, path: sigma/windows/win_powershell_encoded_command.yml }
+                    - { key: win_user_account_created.yml, path: sigma/windows/win_user_account_created.yml }
+              - configMap:
+                  name: rules-statistical
+                  items:
+                    - { key: stat_auth_failure_spike_per_account.yml, path: statistical/stat_auth_failure_spike_per_account.yml }
+                    - { key: stat_new_executable_on_host.yml, path: statistical/stat_new_executable_on_host.yml }
+                    - { key: stat_new_source_ip_for_account.yml, path: statistical/stat_new_source_ip_for_account.yml }
+                    - { key: stat_ssh_failure_spike_per_host.yml, path: statistical/stat_ssh_failure_spike_per_host.yml }

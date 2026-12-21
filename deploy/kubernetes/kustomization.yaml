@@ -1,0 +1,23 @@
+# Démonstration Kubernetes du SIEM (lot 13a, ADR-0011). Docker Compose reste la
+# cible de référence. Ici : la couche applicative (moteur de détection et API),
+# durcie ; NATS, OpenSearch et PostgreSQL sont des services EXTERNES (managés ou
+# lancés à part), joints par TLS. Rendu et validation : voir README.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: siem
+labels:
+  - pairs: { app.kubernetes.io/part-of: siem }
+    includeSelectors: false
+resources:
+  - namespace.yaml
+  - config.yaml
+  - engine.yaml
+  - api.yaml
+  - networkpolicy.yaml
+  - rules
+patches:
+  - path: rules-volume.patch.yaml
+configMapGenerator:
+  - name: siem-incident-rules
+    files:
+      - ../../config/incidents/grouping.yml

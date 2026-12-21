@@ -27,11 +27,16 @@ Ces logiciels tournent dans leurs propres conteneurs, à partir de leurs images 
 | NATS Server, CLI `nats` | Apache-2.0 | Bus de messages |
 | Vector | MPL-2.0 | Collecte et normalisation |
 | Prometheus | Apache-2.0 | Métriques |
+| Grafana (lot 13a, profil `observability`) | AGPL-3.0 | Tableaux de bord d'exploitation (image officielle non modifiée) |
+| Ollama (lot 12, profil `ai`) | MIT | Serveur du modèle de langage local |
+| Modèle `qwen3:4b` (lot 12) | Apache-2.0 | Assistant SOC (poids téléchargés par `pull_model.ps1`) |
 | Mailpit | MIT | SMTP du lab |
 | Suricata | GPL-2.0 | IDS du lab |
 | nginx | BSD-2-Clause | Serveur web victime |
 | nftables, ulogd2, rsyslog, OpenSSH, auditd | Licences libres des paquets Debian/Alpine (GPL pour plusieurs) | Lab |
 | nmap, hydra | Licences propres (nmap : NPSL ; hydra : AGPL-3.0) | Attaquant du lab, usage local uniquement |
+
+Outils de vérification utilisés seulement en CI ou à la main, jamais déployés : Trivy (Apache-2.0, scans et SBOM), kubectl (Apache-2.0), kubeconform (Apache-2.0), k3s (Apache-2.0, cluster jetable de validation des manifestes Kubernetes).
 
 Utiliser un programme GPL ou AGPL dans un conteneur séparé, sans le modifier ni le lier, n'impose pas cette licence au code du projet. **Ceci n'est pas un avis juridique.**
 
