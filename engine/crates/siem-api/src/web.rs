@@ -497,6 +497,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/alerts", get(list_alerts))
         // Priorisation par les verdicts (lot 12b) : chemin fixe, prioritaire sur {id}
         .route("/api/alerts/priority", get(crate::priority::list))
+        .route("/api/alerts/counts", get(crate::report::counts))
         .route("/api/assets", get(crate::assets::list))
         .route("/api/reports/soc", get(crate::report::soc))
         .route("/api/alerts/{id}", get(get_alert))

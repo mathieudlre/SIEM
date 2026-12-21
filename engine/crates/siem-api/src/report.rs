@@ -393,6 +393,33 @@ pub async fn soc(
         .into_response()
 }
 
+/// `GET /api/alerts/counts` : totaux exacts pour les indicateurs de l'interface
+/// (la liste des alertes, elle, est paginée).
+pub async fn counts(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(r) = require(&st, &headers, Role::Viewer, "GET /api/alerts/counts").await {
+        return r;
+    }
+    let q = async {
+        let by_status =
+            sqlx::query("SELECT status AS k, count(*) AS n FROM alert_state GROUP BY 1")
+                .fetch_all(&st.db)
+                .await?;
+        let open_by_level = sqlx::query(
+            "SELECT level AS k, count(*) AS n FROM alert_state WHERE status <> 'closed' GROUP BY 1",
+        )
+        .fetch_all(&st.db)
+        .await?;
+        Ok::<_, sqlx::Error>(json!({
+            "by_status": pairs(&by_status, "k")?,
+            "open_by_level": pairs(&open_by_level, "k")?,
+        }))
+    };
+    match q.await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => db_error(crate::db::Error::Db(e.into())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

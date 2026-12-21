@@ -28,7 +28,7 @@ Comptes nominatifs (`secrets/siem-users.yml`, `siemctl user add`, voir [SOAR.md]
 
 | Route | viewer | analyst | responder | admin |
 |---|---|---|---|---|
-| `GET /api/whoami`, `GET /api/alerts`, `GET /api/alerts/{id}`, `GET /api/search` | ✅ | ✅ | ✅ | ✅ |
+| `GET /api/whoami`, `GET /api/alerts`, `GET /api/alerts/counts` (lot 14), `GET /api/alerts/{id}`, `GET /api/search` | ✅ | ✅ | ✅ | ✅ |
 | `POST /api/alerts/{id}/transition`, `POST /api/alerts/{id}/assign` | ❌ 403 | ✅ | ✅ | ✅ |
 | `POST /api/alerts/{id}/assist`, `POST /api/incidents/{id}/assist` (lot 12) | ❌ 403 | ✅ | ✅ | ✅ |
 | `GET /api/ai/analyses?target=` (lot 12) | ✅ | ✅ | ✅ | ✅ |
@@ -75,7 +75,7 @@ Invoke-RestMethod -Method Post -Headers $h -ContentType 'application/json' `
 |---|---|
 | Résultats | 100 au plus (50 par défaut) |
 | Fenêtre de temps | 7 jours au plus (24 h par défaut) |
-| Requête | 512 caractères ; syntaxe `simple_query_string` limitée à ET, OU, NON, phrases et parenthèses : ni joker en tête, ni expression régulière, ni recherche floue |
+| Requête | 512 caractères ; syntaxe `simple_query_string` limitée à ET (`+`, et par défaut entre les mots), OU (`|`), NON (`-`), phrases et parenthèses ; pas de recherche par champ (`champ:valeur` est lu comme du texte : utiliser la recherche en langage naturel) : ni joker en tête, ni expression régulière, ni recherche floue |
 | Côté OpenSearch | délai 5 s, `terminate_after` 100 000 documents |
 | Index | `siem-events-*` ou `siem-alerts-*` seulement (pas `siem-audit`) |
 

@@ -38,6 +38,7 @@ La suite est organisée en **lots** (audit, architecture cible et roadmap dans [
 | 12b | Priorisation des alertes ouvertes par la précision passée de chaque règle (calcul déterministe et expliqué) ; recherche en langage naturel : le modèle propose un plan vérifié, `siem-api` lance la recherche bornée ; fournisseur distant optionnel, désactivé par défaut, avec pseudonymisation | ✅ |
 | 13a | Cloud et DevSecOps : Grafana provisionné (profil `observability`, tableau de bord d'exploitation versionné), SBOM CycloneDX en artefacts de CI, manifestes Kubernetes durcis de démonstration (Pod Security « restricted », NetworkPolicies, règles en ConfigMaps) | ✅ |
 | 13b | Inventaire des actifs versionné (criticité, responsable) pondérant la priorité de tri ; rapport SOC périodique (période et sections au choix, JSON ou Markdown) | ✅ |
+| 14 | Interface SOC refondue : navigation par sections, indicateurs clés exacts, pastilles de sévérité, panneau de détail, vues Recherche et Actifs et rapports, thèmes sombre et clair, écrans étroits ; sans ressource externe, CSP stricte | ✅ |
 
 ## Architecture
 

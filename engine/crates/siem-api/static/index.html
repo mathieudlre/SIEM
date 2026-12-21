@@ -1,59 +1,184 @@
 <!doctype html>
-<html lang="fr"><head><meta charset="utf-8"><title>SIEM lab — Triage et réponse</title>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SIEM lab — Centre de supervision</title>
 <link rel="stylesheet" href="/static/app.css"><script src="/static/app.js" defer></script></head>
-<body>
-<header><h1>Triage des alertes et réponse</h1><div id="me"><span id="who"></span> <button id="out" type="button">Se déconnecter</button></div></header>
-<nav>
-  <label for="status">Statut</label>
-  <select id="status">
-    <option value="">tous</option><option value="new" selected>nouvelles</option>
-    <option value="acknowledged">prises en compte</option><option value="in_progress">en cours</option>
-    <option value="closed">closes</option>
-  </select>
-  <label for="order">Ordre</label>
-  <select id="order"><option value="date" selected>date</option><option value="priority">priorité (ouvertes)</option></select>
-  <button id="reload" type="button">Actualiser</button>
-  <a id="report" href="/api/reports/soc?format=markdown&amp;days=7" download>Rapport SOC (7 jours, Markdown)</a>
-</nav>
-<p id="msg" class="m" role="status"></p>
-<table><thead><tr><th>Date</th><th>Niveau</th><th>Risque</th><th>Priorité</th><th>Règle</th><th>Hôte / source</th><th>Statut</th><th>Assignée à</th><th>Actions</th></tr></thead>
-<tbody id="rows"></tbody></table>
-<section id="detail" hidden><h2>Détail</h2><div id="aiassist" class="ai"></div><pre id="doc"></pre></section>
-<h2>Recherche en langage naturel</h2>
-<form id="nlform" class="nl"><label for="nlq" class="note">Le modèle propose un plan de recherche (affiché) ; le SIEM le vérifie et lance lui-même une recherche bornée.</label><br>
-<input id="nlq" maxlength="300" size="70" placeholder="ex. : échecs de connexion de alice depuis 198.51.100.23 ces 6 dernières heures"> <button id="nlgo" type="submit">Chercher</button></form>
-<div id="nlout" class="ai"></div>
-<h2>Incidents</h2>
-<nav>
-  <label for="istatus">Statut</label>
-  <select id="istatus">
-    <option value="">tous</option><option value="open">ouverts</option><option value="triage">triage</option>
-    <option value="investigating">investigation</option><option value="containment">confinement</option>
-    <option value="eradication">éradication</option><option value="recovery">rétablissement</option>
-    <option value="post_incident">post-incident</option><option value="closed">clos</option>
-  </select>
-  <span id="imetrics" class="note"></span>
-</nav>
-<table><thead><tr><th>Ouvert</th><th>Sévérité</th><th>Titre</th><th>Alertes</th><th>Statut</th><th>Assigné à</th><th></th></tr></thead>
-<tbody id="incidents"></tbody></table>
-<section id="incident" hidden>
-  <h2 id="ititle"></h2>
-  <p id="iinfo" class="note"></p>
-  <div id="iactions"></div>
-  <h3>Assistant</h3><div id="iai" class="ai"></div>
-  <h3>Alertes rattachées</h3><ul id="ialerts"></ul>
-  <h3>Actions de réponse liées</h3><ul id="isoar"></ul>
-  <h3>Tâches</h3><ul id="itasks"></ul>
-  <div id="iwork">
-    <input id="itask" maxlength="200" placeholder="Nouvelle tâche"> <button id="iaddtask" type="button">Ajouter la tâche</button><br>
-    <textarea id="icomment" maxlength="4000" rows="2" cols="60" placeholder="Commentaire"></textarea> <button id="iaddcomment" type="button">Commenter</button><br>
-    <input id="ifile" type="file"> <button id="iaddfile" type="button">Ajouter la preuve (1 Mio)</button>
+<body class="app">
+<a class="skip" href="#main">Aller au contenu</a>
+<aside class="sidebar">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#5b8cff" d="M16 2 4 7v8c0 7.4 5.1 13.6 12 15 6.9-1.4 12-7.6 12-15V7z"/><path fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="m10.5 16.5 3.8 3.8 7.4-8"/></svg>
+    <div>SIEM lab<small>Centre de supervision</small></div>
   </div>
-  <h3>Preuves</h3><ul id="ievidence"></ul>
-  <h3>Chronologie</h3><ul id="itimeline"></ul>
+  <nav class="nav" aria-label="Sections">
+    <a href="#alertes" data-view="alertes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>Alertes<span class="count" id="nav-alerts"></span></a>
+    <a href="#incidents" data-view="incidents"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18v13H3z"/><path d="M8 7V4h8v3M3 12h18"/></svg>Incidents<span class="count" id="nav-incidents"></span></a>
+    <a href="#reponse" data-view="reponse"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></svg>Réponse (SOAR)<span class="count" id="nav-actions"></span></a>
+    <a href="#recherche" data-view="recherche"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>Recherche</a>
+    <a href="#actifs" data-view="actifs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="1"/><rect x="3" y="14" width="18" height="6" rx="1"/><path d="M7 7h.01M7 17h.01"/></svg>Actifs et rapports</a>
+  </nav>
+  <div class="side-foot">
+    <span>Outils du lab</span>
+    <a href="http://localhost:5601/" rel="noopener noreferrer" target="_blank">OpenSearch Dashboards ↗</a>
+    <a href="http://localhost:3000/" rel="noopener noreferrer" target="_blank">Grafana ↗</a>
+    <a href="/api/openapi.json">Contrat de l'API</a>
+  </div>
+</aside>
+
+<div class="content">
+<header class="topbar">
+  <div><h1 id="vtitle">Alertes</h1><p id="vsub">Tri, investigation et réponse</p></div>
+  <div class="me"><span class="avatar" id="avatar" aria-hidden="true"></span><div class="who"><b id="who"></b><span class="role" id="role"></span></div><button id="out" type="button" class="ghost">Se déconnecter</button></div>
+</header>
+<p id="msg" class="toast" role="status" aria-live="polite"></p>
+
+<main id="main">
+<!-- ===================== Alertes ===================== -->
+<section id="v-alertes" class="view" aria-labelledby="vtitle">
+  <div class="kpis">
+    <div class="card kpi high"><span>Nouvelles alertes</span><strong id="kpi-new">—</strong><small>à prendre en compte</small></div>
+    <div class="card kpi crit"><span>Critiques et hautes ouvertes</span><strong id="kpi-crit">—</strong><small>alertes non closes</small></div>
+    <div class="card kpi info"><span>Incidents actifs</span><strong id="kpi-inc">—</strong><small id="kpi-inc-sub">30 derniers jours</small></div>
+    <div class="card kpi ok"><span>Actions à approuver</span><strong id="kpi-pend">—</strong><small>réponse (SOAR)</small></div>
+  </div>
+  <div class="card">
+    <div class="card-head">
+      <div class="toolbar">
+        <label class="field" for="status">Statut
+          <select id="status">
+            <option value="">tous</option><option value="new" selected>nouvelles</option>
+            <option value="acknowledged">prises en compte</option><option value="in_progress">en cours</option>
+            <option value="closed">closes</option>
+          </select></label>
+        <label class="field" for="order">Ordre
+          <select id="order"><option value="date" selected>date</option><option value="priority">priorité (ouvertes)</option></select></label>
+      </div>
+      <div class="toolbar"><span class="note" id="rowcount"></span><button id="reload" type="button">Actualiser</button></div>
+    </div>
+    <div class="table-wrap">
+      <table><thead><tr><th>Date</th><th>Niveau</th><th>Risque</th><th class="c-prio">Priorité</th><th>Règle</th><th>Hôte / source</th><th>Statut</th><th class="c-assignee">Assignée à</th><th></th></tr></thead>
+      <tbody id="rows"></tbody></table>
+    </div>
+  </div>
+  <section id="detail" class="card" hidden aria-labelledby="dtitle">
+    <div class="card-head"><div><h2 id="dtitle">Détail</h2><p id="dsub"></p></div><button id="dclose" type="button" class="ghost" aria-label="Fermer le détail">✕</button></div>
+    <div class="card-body detail-grid">
+      <div>
+        <dl class="facts" id="dfacts"></dl>
+        <h3>Triage</h3><div id="dactions" class="actions-row"></div>
+        <h3>Assistant</h3><div id="aiassist" class="ai"></div>
+      </div>
+      <div><details open><summary>Document de l'alerte (JSON)</summary><pre id="doc"></pre></details></div>
+    </div>
+  </section>
 </section>
-<h2>Actions de réponse (SOAR)</h2>
-<p class="note">Chaque décision est signée par votre compte et inscrite au journal d'audit. Une action sensible (isolement) exige deux personnes distinctes.</p>
-<table><thead><tr><th>Créée</th><th>Statut</th><th>Mode</th><th>Action</th><th>Cible</th><th>Playbook / alerte</th><th>Décision</th></tr></thead>
-<tbody id="actions"></tbody></table>
+
+<!-- ===================== Incidents ===================== -->
+<section id="v-incidents" class="view" hidden>
+  <div class="card">
+    <div class="card-head">
+      <label class="field" for="istatus">Statut
+        <select id="istatus">
+          <option value="">tous</option><option value="open">ouverts</option><option value="triage">triage</option>
+          <option value="investigating">investigation</option><option value="containment">confinement</option>
+          <option value="eradication">éradication</option><option value="recovery">rétablissement</option>
+          <option value="post_incident">post-incident</option><option value="closed">clos</option>
+        </select></label>
+      <span id="imetrics" class="note"></span>
+    </div>
+    <div class="table-wrap">
+      <table><thead><tr><th>Ouvert</th><th>Sévérité</th><th>Titre</th><th>Alertes</th><th>Statut</th><th>Assigné à</th><th></th></tr></thead>
+      <tbody id="incidents"></tbody></table>
+    </div>
+  </div>
+  <section id="incident" class="card" hidden aria-labelledby="ititle">
+    <div class="card-head"><div><h2 id="ititle"></h2><p id="iinfo"></p></div><div id="iactions" class="actions-row"></div></div>
+    <div class="card-body detail-grid">
+      <div>
+        <h3>Assistant</h3><div id="iai" class="ai"></div>
+        <h3>Alertes rattachées</h3><ul id="ialerts" class="list"></ul>
+        <h3>Actions de réponse liées</h3><ul id="isoar" class="list"></ul>
+        <h3>Tâches</h3><ul id="itasks" class="list"></ul>
+        <div id="iwork" class="work">
+          <div class="inline"><input id="itask" maxlength="200" placeholder="Nouvelle tâche" aria-label="Nouvelle tâche"><button id="iaddtask" type="button">Ajouter</button></div>
+          <textarea id="icomment" maxlength="4000" rows="2" placeholder="Commentaire" aria-label="Commentaire"></textarea>
+          <div class="inline"><button id="iaddcomment" type="button">Commenter</button><input id="ifile" type="file" aria-label="Preuve"><button id="iaddfile" type="button">Ajouter la preuve (1 Mio)</button></div>
+        </div>
+      </div>
+      <div>
+        <h3>Preuves</h3><ul id="ievidence" class="list"></ul>
+        <h3>Chronologie</h3><ul id="itimeline" class="list timeline"></ul>
+      </div>
+    </div>
+  </section>
+</section>
+
+<!-- ===================== Réponse ===================== -->
+<section id="v-reponse" class="view" hidden>
+  <div class="card">
+    <div class="card-head"><div><h2>Actions de réponse</h2><p>Chaque décision est signée par votre compte et inscrite au journal d'audit. Une action sensible (isolement) exige deux personnes distinctes.</p></div></div>
+    <div class="table-wrap">
+      <table><thead><tr><th>Créée</th><th>Statut</th><th>Mode</th><th>Action</th><th>Cible</th><th>Playbook / alerte</th><th>Décision</th></tr></thead>
+      <tbody id="actions"></tbody></table>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== Recherche ===================== -->
+<section id="v-recherche" class="view" hidden>
+  <div class="card">
+    <div class="card-head"><div><h2>Recherche en langage naturel</h2><p>Le modèle propose un plan de recherche, affiché ; le SIEM le vérifie puis lance lui-même une recherche bornée.</p></div></div>
+    <div class="card-body">
+      <form id="nlform" class="nl"><input id="nlq" maxlength="300" aria-label="Question" placeholder="ex. : échecs de connexion de alice depuis 198.51.100.23 ces 6 dernières heures"><button id="nlgo" type="submit" class="primary">Chercher</button></form>
+      <div class="examples" id="nlexamples">
+        <button type="button" class="small">échecs d'authentification de la dernière heure</button>
+        <button type="button" class="small">alertes T1110 de la semaine</button>
+        <button type="button" class="small">connexions réussies du compte root aujourd'hui</button>
+      </div>
+      <div id="nlout" class="ai"></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-head"><div><h2>Recherche directe</h2><p>Texte libre sur 24 h : tous les mots par défaut, <span class="mono">|</span> pour OU, <span class="mono">-</span> pour exclure, phrases entre guillemets ; 100 résultats au plus. Pour filtrer par champ (adresse, compte, hôte), utiliser la recherche en langage naturel.</p></div></div>
+    <div class="card-body">
+      <form id="sform" class="nl">
+        <select id="starget" aria-label="Cible"><option value="events">événements</option><option value="alerts">alertes</option></select>
+        <input id="sq" maxlength="512" aria-label="Requête" placeholder='ex. : "Failed password" | nikto'>
+        <button type="submit">Chercher</button>
+      </form>
+      <div id="sout"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== Actifs et rapports ===================== -->
+<section id="v-actifs" class="view" hidden>
+  <div class="card">
+    <div class="card-head"><div><h2>Inventaire des actifs</h2><p>Fichier versionné <span class="mono">config/assets/assets.yml</span> ; la criticité pondère la priorité de tri.</p></div><span class="note" id="assetnote"></span></div>
+    <div class="table-wrap">
+      <table><thead><tr><th>Actif</th><th>Criticité</th><th>Facteur</th><th>Responsable</th><th>Noms d'hôte</th><th>Alertes ouvertes</th></tr></thead>
+      <tbody id="assetrows"></tbody></table>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-head"><div><h2>Rapport SOC</h2><p>Agrégats de la période, sans log brut ; chaque génération est journalisée.</p></div></div>
+    <div class="card-body">
+      <form id="repform" class="toolbar">
+        <label class="field" for="repdays">Période
+          <select id="repdays"><option value="1">24 heures</option><option value="7" selected>7 jours</option><option value="30">30 jours</option><option value="90">90 jours</option></select></label>
+        <div class="checks" role="group" aria-label="Sections">
+          <label><input type="checkbox" value="alerts" checked> Alertes</label>
+          <label><input type="checkbox" value="incidents" checked> Incidents</label>
+          <label><input type="checkbox" value="soar" checked> Réponse</label>
+          <label><input type="checkbox" value="ai" checked> IA</label>
+          <label><input type="checkbox" value="assets" checked> Actifs</label>
+        </div>
+        <span class="spacer"></span>
+        <a id="report" class="btn primary" href="/api/reports/soc?format=markdown&amp;days=7" download>Télécharger (Markdown)</a>
+        <a id="reportjson" class="btn" href="/api/reports/soc?days=7" target="_blank" rel="noopener">Voir en JSON</a>
+      </form>
+    </div>
+  </div>
+</section>
+</main>
+</div>
 </body></html>
