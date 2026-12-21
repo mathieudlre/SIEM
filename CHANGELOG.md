@@ -5,6 +5,9 @@ Les phases 0 à 7 ont été reconstituées à partir de l'historique Git.
 
 ## [Non publié]
 
+### Correctif — PostgreSQL revient à la version 17
+- La mise à jour automatique vers `postgres:19-alpine` (PR #34) empêchait PostgreSQL de démarrer, même sur une installation neuve : à partir de la 18, l'image attend un volume monté sur `/var/lib/postgresql`, et une base 17 existante exige une migration `pg_upgrade`. Retour à `postgres:17-alpine` (version de la CI) ; Dependabot ne propose plus de version majeure de PostgreSQL (DEBT-28).
+
 ### Lot 12a — Assistant SOC
 #### Ajouté
 - **Résumé d'alerte et d'incident** par un modèle **local** (Ollama 0.40.25, `qwen3:4b`, Apache 2.0), profil Compose `ai`, réseau interne sans sortie ; `scripts/pull_model.ps1` installe le modèle (seule étape avec Internet).
