@@ -16,7 +16,7 @@
 | Alertes d'exploitation | `config/prometheus/rules/siem.rules.yml`, `siem.test.yml` | Voir [DEPLOYMENT.md §4](DEPLOYMENT.md#4-alertes-dexploitation) | Job `prometheus` (`check config` + `test rules`) |
 | Secrets | Historique Git complet | Voir ci-dessous | Job `secrets` |
 | Images | `engine/Dockerfile`, `config/init/Dockerfile`, `ai/Dockerfile` | Voir ci-dessous | Job `images` (matrice) |
-| Sauvegardes | `scripts/check_backup.ps1` : snapshot OpenSearch et `pg_dump`, restaurés à côté des données en service puis comparés | Stack démarrée | **Non** (exige la stack) |
+| Sauvegardes | `scripts/check_backup.ps1` : snapshot OpenSearch et `pg_dump`, restaurés à côté des données en service puis comparés ; aucune sauvegarde vide ; un `pg_dump` en échec est signalé sans fichier | Stack démarrée | **En partie** : l’échec de `pg_dump` est testé dans le job `compose` |
 | Ingestion (lot 5) | `scripts/check_ingestion.ps1` : brut et empreinte, déduplication, DLQ | Stack démarrée | **Non** (exige la stack) |
 | Détections statistiques (lot 10) | `tests/statistical/<scénario>/` : un scénario positif et un négatif par règle statistique | `cargo test -p siem-correlate --test statistical` | Oui (job Rust) |
 | Mesures (lot 9) | `siemctl bench evaluate` (hors ligne, reproductible) ; `scripts/run_bench.ps1` (charge réelle par paliers, rapport dans `benchmarks/results/`) | Stack démarrée pour la charge | Évaluation : oui (test `evaluation_is_reproducible…`) ; charge : non |

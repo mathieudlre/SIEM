@@ -175,6 +175,22 @@ jobs:
           docker compose --env-file .env.example --profile ai --profile observability config --quiet
           AI_REMOTE_URL=https://api.example.test/v1 AI_REMOTE_MODEL=m AI_REMOTE_KEY=k \
             docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.ai-remote.yml --profile ai config --quiet
+      # Un pg_dump en échec ne doit produire ni fichier ni « réussite » (régression
+      # du 2026-12-20 : deux sauvegardes de 0 octet annoncées comme réussies).
+      # Intervalle court : le sleep orphelin garde la sortie ouverte jusqu à son terme.
+      - name: pg-backup.sh échoue proprement sans serveur
+        run: |
+          img=$(docker compose --env-file .env.example config --images | grep -m1 '^postgres:')
+          docker run --rm --user 70:70 --tmpfs /backups:uid=70,gid=70 \
+            -e PG_HOST=127.0.0.1 -e PG_PASSWORD_FILE=/dev/null -e PG_BACKUP_INTERVAL_SECS=2 \
+            -v "$PWD/config/postgres/pg-backup.sh:/pg-backup.sh:ro" --entrypoint /bin/sh "$img" -c '
+              set -u
+              if /bin/sh /pg-backup.sh once; then echo "once : code 0 malgré l échec"; exit 1; fi
+              out=$(timeout 5 /bin/sh /pg-backup.sh 2>&1 || true)
+              echo "$out" | grep -q "ÉCHEC de la sauvegarde" || { echo "boucle : $out"; exit 1; }
+              if echo "$out" | grep -q "sauvegarde /backups"; then echo "réussite annoncée : $out"; exit 1; fi
+              [ -z "$(ls -A /backups)" ] || { ls -la /backups; exit 1; }
+              echo "OK : échec signalé, aucun fichier"'
 
   # Démonstration Kubernetes (lot 13a) : règles synchronisées, rendu Kustomize,
   # validation des schémas. (Le dry-run sur un vrai serveur d'API est manuel :
