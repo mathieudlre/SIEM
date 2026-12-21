@@ -36,3 +36,8 @@ updates:
   - package-ecosystem: docker-compose
     directory: /
     schedule: { interval: weekly }
+    # PostgreSQL : une version majeure exige une migration des données
+    # (pg_upgrade ou pg_dump/restauration, docs/DEPLOYMENT.md) : manuelle.
+    ignore:
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
