@@ -7,7 +7,7 @@
 # noms de domaine Unicode). On recompile la même version avec Go 1.27.5 et
 # x/net 0.64.0. Archive des sources vérifiée par son SHA-256 ; modules Go
 # vérifiés par go.sum et la base de sommes publique (sum.golang.org).
-FROM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS nats
+FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS nats
 ARG NATS_CLI_VERSION=0.5.2
 ARG NATS_CLI_SRC_SHA256=6a735b879a19a7abaa4b45e512f23ddb7df6e8f1cd14b32091cd8568e4e94f63
 ARG X_NET_VERSION=v0.64.0
