@@ -37,6 +37,7 @@ La suite est organisée en **lots** (audit, architecture cible et roadmap dans [
 | 12a | Assistant SOC (profil `ai`) : résumé d'alerte ou d'incident par un modèle local (Ollama, `qwen3:4b`), contexte construit en lecture seule par `siem-api`, réponse vérifiée (schéma, citations, ancrage), tracée et sans aucun effet ; évaluation face à 20 injections de prompt | ✅ |
 | 12b | Priorisation des alertes ouvertes par la précision passée de chaque règle (calcul déterministe et expliqué) ; recherche en langage naturel : le modèle propose un plan vérifié, `siem-api` lance la recherche bornée ; fournisseur distant optionnel, désactivé par défaut, avec pseudonymisation | ✅ |
 | 13a | Cloud et DevSecOps : Grafana provisionné (profil `observability`, tableau de bord d'exploitation versionné), SBOM CycloneDX en artefacts de CI, manifestes Kubernetes durcis de démonstration (Pod Security « restricted », NetworkPolicies, règles en ConfigMaps) | ✅ |
+| 13b | Inventaire des actifs versionné (criticité, responsable) pondérant la priorité de tri ; rapport SOC périodique (période et sections au choix, JSON ou Markdown) | ✅ |
 
 ## Architecture
 

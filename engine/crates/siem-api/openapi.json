@@ -106,6 +106,19 @@
         "description": "Rôle minimal : viewer. Priorité = risque (ou poids du niveau) × (0,5 + précision passée de la règle) ; précision lissée (Laplace) sur les verdicts des 90 derniers jours. N'affecte ni le statut ni le niveau : simple ordre de lecture, expliqué alerte par alerte.",
         "responses": { "200": { "description": "[{ ...état de l'alerte, priority, priority_explain, rule_history { true_positive, false_positive_or_benign, days } }]" }, "401": { "$ref": "#/components/responses/Unauthorized" } } }
     },
+    "/api/assets": {
+      "get": { "summary": "Inventaire des actifs et alertes ouvertes par actif", "description": "Rôle minimal : viewer. Inventaire lu au démarrage (ASSETS_FILE, config/assets/assets.yml) ; criticité low à critical (× 0,8 à × 1,5 sur la priorité).",
+        "responses": { "200": { "description": "{ assets: [{ asset, factor, open_alerts }], open_alerts_uninventoried }" }, "401": { "$ref": "#/components/responses/Unauthorized" } } }
+    },
+    "/api/reports/soc": {
+      "get": { "summary": "Rapport SOC périodique", "description": "Rôle minimal : viewer. Agrégats PostgreSQL (alertes, incidents, décisions SOAR, assistant IA, actifs), sans log brut ; texte neutralisé en Markdown ; génération journalisée (report.generate).",
+        "parameters": [
+          { "name": "days", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 90, "default": 7 } },
+          { "name": "sections", "in": "query", "description": "Liste séparée par des virgules (défaut : toutes)", "schema": { "type": "string", "example": "alerts,incidents,soar,ai,assets" } },
+          { "name": "format", "in": "query", "schema": { "type": "string", "enum": ["json", "markdown"], "default": "json" } }
+        ],
+        "responses": { "200": { "description": "JSON { days, sections, generated_at, generated_by, report } ou fichier Markdown" }, "400": { "description": "Période, section ou format invalide" }, "401": { "$ref": "#/components/responses/Unauthorized" } } }
+    },
     "/api/ai/analyses": {
       "get": { "summary": "Analyses déjà produites pour une alerte ou un incident (20 dernières)", "description": "Rôle minimal : viewer.",
         "parameters": [{ "name": "target", "in": "query", "required": true, "schema": { "type": "string", "format": "uuid" } }],

@@ -74,6 +74,10 @@ Exemple constaté sur le lab (`check_incidents.ps1`) : un bruteforce SSH avec hy
 
 Les champs venus des journaux (noms de règles, hôtes, messages) et des analystes sont rendus **inertes** : sur une ligne, caractères de mise en forme Markdown et HTML échappés. Un titre comme `a](http://evil)<img ...>` reste du texte.
 
+## 4 bis. Rapport SOC périodique (lot 13b)
+
+`GET /api/reports/soc?days=7&sections=alerts,incidents,soar,ai,assets&format=markdown` (dès `viewer`) : bilan d'une période de 1 à 90 jours, sections au choix, en JSON ou en Markdown (fichier joint `rapport-soc-AAAAMMJJ.md`) : alertes par niveau, statut et verdict, règles les plus actives avec leurs vrais et faux positifs, incidents (ouverts, clos, MTTA, MTTR), décisions SOAR journalisées, usage de l'assistant IA (demandes, latence, jetons), alertes ouvertes par criticité d'actif. Agrégats lus dans PostgreSQL seulement, sans log brut ; texte neutralisé ; chaque génération est journalisée (`report.generate`). Un lien « Rapport SOC (7 jours) » est dans l'interface de triage.
+
 ## 5. Indicateurs
 
 `GET /api/incidents/metrics?days=30` :

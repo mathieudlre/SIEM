@@ -21,3 +21,6 @@ configMapGenerator:
   - name: siem-incident-rules
     files:
       - ../../config/incidents/grouping.yml
+  - name: siem-assets
+    files:
+      - ../../config/assets/assets.yml

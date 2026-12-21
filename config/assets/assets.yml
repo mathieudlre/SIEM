@@ -1,0 +1,34 @@
+# Inventaire des actifs (lot 13b) : relu au démarrage de siem-api.
+# La criticité pondère la PRIORITÉ des alertes ouvertes (low × 0,8, medium × 1,
+# high × 1,25, critical × 1,5) ; elle ne change ni leur niveau ni leur statut.
+# Un hôte absent d'ici garde × 1 et apparaît « non inventorié » dans l'explication.
+# hosts : noms d'hôte tels qu'ils figurent dans les alertes (host.name), sans
+# distinction de casse ; « * » remplace toute suite de caractères. Un nom exact
+# l'emporte sur un joker.
+# Cohérence : tout hôte de critical_assets.hosts (rules/attack/risk.yml, bonus de
+# risque au moment de la détection) doit figurer ici en « critical » ; un test le vérifie.
+version: 1
+assets:
+  - name: DC01
+    description: Contrôleur de domaine Active Directory (jeux de données Windows rejoués)
+    criticality: critical
+    owner: Équipe infrastructure (exemple)
+    hosts: [DC01.lab.local, "*-DC"]          # « *-DC » : contrôleurs des scénarios de mesure
+
+  - name: victim-linux
+    description: Serveur Linux exposé du lab (SSH, nginx)
+    criticality: critical             # cohérent avec rules/attack/risk.yml (critical_assets)
+    owner: Équipe applications (exemple)
+    hosts: [victim-linux]
+
+  - name: firewall
+    description: Pare-feu nftables du lab
+    criticality: critical
+    owner: Équipe réseau (exemple)
+    hosts: [firewall, lab-firewall]
+
+  - name: Postes de travail
+    description: Postes utilisateurs Windows
+    criticality: low
+    owner: Support (exemple)
+    hosts: ["WKS-*", "WORKSTATION*"]

@@ -589,6 +589,7 @@ services:
       - INTERNAL_ADDR=0.0.0.0:9106
       - INTERNAL_CLIENT=siem-soar
       - INCIDENT_RULES_FILE=/etc/siem/incidents/grouping.yml   # regroupement en incidents (lot 7)
+      - ASSETS_FILE=/etc/siem/assets/assets.yml   # inventaire et criticité des actifs (lot 13b)
       # Assistant SOC (lot 12, profil « ai ») : siem-ai par TLS mutuel ; vide = désactivé
       - AI_URL=${AI_URL-https://siem-ai:9110}
       - AI_MAX_PER_MINUTE=${AI_MAX_PER_MINUTE:-6}
@@ -602,6 +603,7 @@ services:
       - siem_users
     volumes:
       - ./config/incidents:/etc/siem/incidents:ro
+      - ./config/assets:/etc/siem/assets:ro
       - *lab-ca
       - type: volume                  # client NATS et SOAR, serveur de l'écoute interne
         source: certs

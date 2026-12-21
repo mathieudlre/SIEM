@@ -34,6 +34,7 @@ Comptes nominatifs (`secrets/siem-users.yml`, `siemctl user add`, voir [SOAR.md]
 | `GET /api/ai/analyses?target=` (lot 12) | ✅ | ✅ | ✅ | ✅ |
 | `GET /api/alerts/priority` (lot 12b) | ✅ | ✅ | ✅ | ✅ |
 | `POST /api/search/assist` (lot 12b) | ❌ 403 | ✅ | ✅ | ✅ |
+| `GET /api/assets`, `GET /api/reports/soc` (lot 13b) | ✅ | ✅ | ✅ | ✅ |
 | `GET /api/actions`, `GET /api/actions/{id}` | ✅ | ✅ | ✅ | ✅ |
 | `POST /api/actions/{id}/{approve, reject, rollback}` | ❌ 403 | ❌ 403 | ✅ | ✅ |
 | `GET /api/audit/verify` | ❌ | ❌ | ❌ | ✅ |
@@ -100,6 +101,11 @@ Routes `/api/incidents...` (lecture dès `viewer`, travail dès `analyst`) : lis
 
 - `GET /api/alerts/priority?limit=` (dès `viewer`, 50 par défaut, 200 au plus) : alertes **ouvertes** classées par priorité. Priorité = risque (ou poids du niveau si l'alerte n'a pas de score) × (0,5 + précision passée de la règle), la précision étant lissée (Laplace) sur les verdicts des 90 derniers jours. Chaque alerte porte `priority`, `priority_explain` (phrase en français) et `rule_history`. **Simple ordre de lecture** : ni le statut, ni le niveau, ni la visibilité d'une alerte ne changent. Pas d'IA générative : calcul déterministe en SQL.
 - `POST /api/search/assist` `{question}` (dès `analyst`, 300 caractères au plus, quota partagé avec l'assistant) : le modèle propose un **plan** (cible `events` ou `alerts`, 4 filtres au plus sur une liste de champs autorisés, mots-clés, fenêtre de 1 à 168 h). `siem-ai` le vérifie (valeurs libres présentes dans la question), `siem-api` le **revalide** puis construit et lance lui-même une recherche bornée (50 résultats, délai 5 s). La réponse contient le plan et les résultats ; la demande est tracée dans `ai_analysis` (`kind = search`, question et plan) et journalisée (`ai.search`). Détails : [AI_ENGINE.md](AI_ENGINE.md) §14 et §15.
+
+## 5 sexies. Inventaire des actifs et rapport SOC (lot 13b)
+
+- `GET /api/assets` (dès `viewer`) : inventaire lu au démarrage (`ASSETS_FILE`, `config/assets/assets.yml` ; erreur de syntaxe = refus de démarrer), facteur de chaque criticité et nombre d'alertes ouvertes par actif, plus celles d'hôtes non inventoriés. La file `GET /api/alerts/priority` porte désormais `asset` (nom, criticité, responsable) et une explication complétée. Voir [RISK_ENGINE.md](RISK_ENGINE.md) §3 bis.
+- `GET /api/reports/soc?days=&sections=&format=` (dès `viewer`) : rapport périodique en JSON ou Markdown ; période de 1 à 90 jours, sections `alerts`, `incidents`, `soar`, `ai`, `assets` ; paramètre invalide = 400 ; génération journalisée (`report.generate`). Voir [INCIDENT_MANAGEMENT.md](INCIDENT_MANAGEMENT.md) §4 bis.
 
 ## 5 bis. Actions de réponse (lot 6b)
 

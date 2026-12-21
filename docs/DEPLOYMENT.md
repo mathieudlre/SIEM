@@ -62,6 +62,8 @@ cargo run -q -p siemctl -- user add <nom> --role responder
 
 L'ancienne clé `SOAR_API_TOKEN` de `.env` n'est plus lue. Pour Dashboards, des comptes analystes nominatifs se créent avec `./scripts/add_os_user.ps1` (voir [SOAR.md](SOAR.md)).
 
+**Passage au lot 13b.** Reconstruire `siem-api` (`docker compose build siem-api-migrate`), puis `docker compose up -d` : `siem-api` lit l'inventaire `config/assets/assets.yml` (monté en lecture seule) ; une erreur de syntaxe l'empêche de démarrer. Adapter l'inventaire à son parc : noms d'hôte tels qu'ils figurent dans les alertes.
+
 **Passage au lot 13a.** `./scripts/init_env.ps1` ajoute `GRAFANA_ADMIN_PASSWORD`. Rien ne change sans le profil `observability` ; avec : `docker compose --profile observability up -d grafana`.
 
 **Passage au lot 12b.** Reconstruire les images de `siem-api` (`docker compose build siem-api-migrate`, qui construit `siem-lab/api:dev`) et de `siem-ai` (`docker compose --profile ai build siem-ai`), puis `docker compose --profile ai up -d`. La migration `20261221000001` (recherche tracée dans `ai_analysis`) est appliquée par `siem-api-migrate`. Le fournisseur distant reste **désactivé** : pour l'activer, renseigner `AI_REMOTE_URL`, `AI_REMOTE_MODEL` et `AI_REMOTE_KEY` dans `.env`, puis ajouter `-f docker-compose.yml -f docker-compose.ai-remote.yml` aux commandes Compose (lire d'abord [AI_ENGINE.md](AI_ENGINE.md) §16).
