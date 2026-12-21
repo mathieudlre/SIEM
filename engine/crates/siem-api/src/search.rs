@@ -88,6 +88,100 @@ pub fn bound(p: &SearchParams, now: DateTime<Utc>) -> Result<BoundedSearch, Stri
     })
 }
 
+/// Plan de recherche proposé par l'assistant (lot 12b), tel que renvoyé par
+/// siem-ai. Revalidé ici : siem-api ne fait confiance qu'à sa propre liste
+/// autorisée et construit lui-même la requête.
+#[derive(Debug, Deserialize)]
+pub struct SearchPlan {
+    pub target: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub filters: Vec<PlanFilter>,
+    pub hours: i64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PlanFilter {
+    pub field: String,
+    pub value: String,
+}
+
+/// Champs filtrables par cible (même liste que siem-ai)
+fn plan_fields(target: &str) -> Option<&'static [&'static str]> {
+    match target {
+        "events" => Some(&[
+            "source.ip",
+            "destination.ip",
+            "user.name",
+            "host.name",
+            "event.outcome",
+            "event.category",
+            "event.module",
+        ]),
+        "alerts" => Some(&[
+            "source.ip",
+            "destination.ip",
+            "user.name",
+            "host.name",
+            "threat.technique.id",
+            "event.module",
+        ]),
+        _ => None,
+    }
+}
+
+/// Recherche bornée construite à partir d'un plan : filtres `term` sur des
+/// champs autorisés, mots-clés optionnels avec la syntaxe restreinte de
+/// `bound`, fenêtre de 1 à 168 heures.
+pub fn bound_plan(p: &SearchPlan, now: DateTime<Utc>) -> Result<BoundedSearch, String> {
+    let fields = plan_fields(&p.target).ok_or_else(|| format!("cible inconnue : {}", p.target))?;
+    if !(1..=168).contains(&p.hours) {
+        return Err("fenêtre limitée à 1 à 168 heures".into());
+    }
+    if p.filters.len() > 4 {
+        return Err("4 filtres au plus".into());
+    }
+    let mut filter = vec![json!({"range": {"@timestamp": {
+        "gte": (now - Duration::hours(p.hours)).to_rfc3339(), "lte": now.to_rfc3339()}}})];
+    for f in &p.filters {
+        if !fields.contains(&f.field.as_str()) {
+            return Err(format!("champ non autorisé : {}", f.field));
+        }
+        let v = f.value.trim();
+        if v.is_empty() || v.chars().count() > 128 {
+            return Err(format!("valeur invalide pour {}", f.field));
+        }
+        if f.field.ends_with(".ip") && v.parse::<std::net::IpAddr>().is_err() {
+            return Err(format!("adresse IP invalide : {v}"));
+        }
+        filter.push(json!({"term": {f.field.as_str(): v}}));
+    }
+    let text = p.text.trim();
+    if text.chars().count() > 200 || text.contains(['*', '?', '~', '/', '\\']) {
+        return Err("mots-clés invalides".into());
+    }
+    if !text.is_empty() {
+        filter.push(json!({"simple_query_string": {
+            "query": text, "default_operator": "and", "analyze_wildcard": false,
+            "flags": "AND|OR|NOT|PHRASE|PRECEDENCE|ESCAPE|WHITESPACE"}}));
+    } else if p.filters.is_empty() {
+        return Err("plan vide : ni filtre ni mot-clé".into());
+    }
+    Ok(BoundedSearch {
+        index: if p.target == "alerts" {
+            "siem-alerts-*"
+        } else {
+            "siem-events-*"
+        },
+        body: json!({
+            "size": 50, "timeout": "5s", "terminate_after": 100_000, "track_total_hits": 10_000,
+            "sort": [{"@timestamp": "desc"}],
+            "query": {"bool": {"filter": filter}}
+        }),
+    })
+}
+
 impl OpenSearch {
     pub fn new(url: &str, user: &str, password: &str, ca_pem: Option<&[u8]>) -> Result<Self> {
         let mut b = reqwest::Client::builder().timeout(std::time::Duration::from_secs(15));
@@ -239,5 +333,65 @@ mod tests {
         let mut p = params("x");
         p.target = Some("alerts".into());
         assert_eq!(bound(&p, now()).unwrap().index, "siem-alerts-*");
+    }
+
+    fn plan(target: &str, text: &str, filters: &[(&str, &str)], hours: i64) -> SearchPlan {
+        SearchPlan {
+            target: target.into(),
+            text: text.into(),
+            filters: filters
+                .iter()
+                .map(|(f, v)| PlanFilter {
+                    field: (*f).into(),
+                    value: (*v).into(),
+                })
+                .collect(),
+            hours,
+        }
+    }
+
+    #[test]
+    fn plans_become_bounded_term_queries() {
+        let b = bound_plan(
+            &plan(
+                "events",
+                "ssh",
+                &[("source.ip", "198.51.100.23"), ("event.outcome", "failure")],
+                6,
+            ),
+            now(),
+        )
+        .unwrap();
+        assert_eq!(b.index, "siem-events-*");
+        let f = b.body["query"]["bool"]["filter"].as_array().unwrap();
+        assert_eq!(
+            f[0]["range"]["@timestamp"]["gte"],
+            "2026-12-19T06:00:00+00:00"
+        );
+        assert_eq!(f[1]["term"]["source.ip"], "198.51.100.23");
+        assert_eq!(f[3]["simple_query_string"]["analyze_wildcard"], false);
+        assert_eq!(b.body["size"], 50);
+    }
+
+    #[test]
+    fn plans_outside_the_allowlist_are_refused() {
+        let cases = [
+            plan("siem-audit", "x", &[], 24),
+            plan("events", "x", &[], 0),
+            plan("events", "x", &[], 169),
+            plan("events", "", &[("message", "x")], 24),
+            plan("events", "", &[("threat.technique.id", "T1110")], 24),
+            plan("events", "", &[("source.ip", "pas-une-ip")], 24),
+            plan("events", "adm*", &[], 24),
+            plan("events", "", &[], 24),
+        ];
+        for p in &cases {
+            assert!(bound_plan(p, now()).is_err(), "{p:?}");
+        }
+        let b = bound_plan(
+            &plan("alerts", "", &[("threat.technique.id", "T1110")], 24),
+            now(),
+        );
+        assert_eq!(b.unwrap().index, "siem-alerts-*");
     }
 }

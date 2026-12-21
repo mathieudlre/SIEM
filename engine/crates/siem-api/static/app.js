@@ -50,8 +50,12 @@ async function detail(a) {
 
 async function load() {
   const status = $('status').value;
+  const byPriority = $('order').value === 'priority';
   let list;
-  try { list = await api('/api/alerts' + (status ? '?status=' + encodeURIComponent(status) : '')); }
+  try {
+    list = byPriority ? await api('/api/alerts/priority')
+      : await api('/api/alerts' + (status ? '?status=' + encodeURIComponent(status) : ''));
+  }
   catch (e) { $('msg').textContent = e.message; return; }
   const rows = $('rows'); rows.replaceChildren();
   for (const a of list) {
@@ -59,6 +63,8 @@ async function load() {
     cell(tr, new Date(a.alert_ts).toLocaleString());
     cell(tr, a.level, a.level);
     cell(tr, a.risk_score);
+    const p = cell(tr, a.priority == null ? '' : a.priority.toFixed(1));
+    if (a.priority_explain) { p.title = a.priority_explain; p.className = 'prio'; }
     cell(tr, a.rule_name);
     cell(tr, [a.host_name, a.source_ip].filter(Boolean).join(' / '));
     cell(tr, a.status + (a.verdict ? ' (' + a.verdict + ')' : ''));
@@ -240,6 +246,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   $('reload').addEventListener('click', () => { load(); loadActions(); });
   $('status').addEventListener('change', load);
+  $('order').addEventListener('change', () => { $('status').disabled = $('order').value === 'priority'; load(); });
+  $('nlform').addEventListener('submit', (ev) => { ev.preventDefault(); askSearch(); });
   try { me = await api('/api/whoami'); $('who').textContent = me.name + ' (' + me.role + ')'; } catch (e) { return; }
   wireIncidents();
   load(); loadActions(); loadIncidents();
@@ -285,4 +293,47 @@ function assistButton(box, path) {
     try { renderAnalysis(box, await api(path, 'POST')); }
     catch (e) { box.textContent = 'Assistant : ' + e.message; }
   });
+}
+
+// --- Recherche en langage naturel (lot 12b) : plan proposé par l'IA, vérifié ---
+// Le plan est TOUJOURS affiché : l'analyste voit ce qui a été cherché et peut
+// refaire la recherche à la main. Les résultats viennent d'une requête bornée
+// construite par siem-api, pas par le modèle.
+async function askSearch() {
+  const q = $('nlq').value.trim(); const box = $('nlout');
+  if (!q) { return; }
+  if (!canTriage()) { box.textContent = 'Réservé aux rôles analyst et au-dessus.'; return; }
+  box.replaceChildren(document.createTextNode('Traduction de la question (modèle local, jusqu\'à 2 min)…'));
+  let r;
+  try { r = await api('/api/search/assist', 'POST', { question: q }); }
+  catch (e) { box.textContent = 'Recherche assistée : ' + e.message; return; }
+  box.replaceChildren();
+  const banner = document.createElement('p'); banner.className = 'banner';
+  banner.textContent = 'Plan généré par IA (' + r.provider + ', ' + Math.round((r.latency_ms || 0) / 100) / 10 + ' s), vérifié par le SIEM.';
+  box.appendChild(banner);
+  if (r.status !== 'verified') {
+    const p = document.createElement('p'); p.className = 'rejected';
+    p.textContent = (r.status === 'rejected' ? 'Plan refusé : ' : 'Erreur : ') + (r.reason || '');
+    box.appendChild(p); return;
+  }
+  const o = r.output;
+  const plan = document.createElement('p');
+  plan.textContent = o.explanation + ' — cible : ' + o.target + ', ' + o.hours + ' h'
+    + o.filters.map((f) => ', ' + f.field + ' = ' + f.value).join('') + (o.text ? ', mots-clés : « ' + o.text + ' »' : '');
+  box.appendChild(plan);
+  const res = r.results || {};
+  if (res.error) { const p = document.createElement('p'); p.className = 'rejected'; p.textContent = res.error; box.appendChild(p); return; }
+  const n = document.createElement('p'); n.className = 'note';
+  n.textContent = (res.total || 0) + ' résultat(s)' + ((res.hits || []).length < (res.total || 0) ? ', les ' + res.hits.length + ' plus récents affichés' : '');
+  box.appendChild(n);
+  const t = document.createElement('table'); const tb = document.createElement('tbody'); t.appendChild(tb);
+  for (const h of res.hits || []) {
+    const tr = document.createElement('tr');
+    cell(tr, h['@timestamp'] ? new Date(h['@timestamp']).toLocaleString() : '');
+    cell(tr, (h.event && (h.event.module || h.event.dataset)) || '');
+    cell(tr, (h.rule && h.rule.name) || h.message || '');
+    cell(tr, [h.user && h.user.name, h.source && h.source.ip, h.host && h.host.name].filter(Boolean).join(' / '));
+    tb.appendChild(tr);
+  }
+  box.appendChild(t);
 }

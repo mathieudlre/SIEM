@@ -101,6 +101,11 @@
           "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "404": { "description": "Incident inconnu" },
           "429": { "description": "Quota d'analyses atteint" }, "503": { "description": "Assistant désactivé" } } }
     },
+    "/api/alerts/priority": {
+      "get": { "summary": "Alertes ouvertes classées par priorité", "parameters": [{ "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 200, "default": 50 } }],
+        "description": "Rôle minimal : viewer. Priorité = risque (ou poids du niveau) × (0,5 + précision passée de la règle) ; précision lissée (Laplace) sur les verdicts des 90 derniers jours. N'affecte ni le statut ni le niveau : simple ordre de lecture, expliqué alerte par alerte.",
+        "responses": { "200": { "description": "[{ ...état de l'alerte, priority, priority_explain, rule_history { true_positive, false_positive_or_benign, days } }]" }, "401": { "$ref": "#/components/responses/Unauthorized" } } }
+    },
     "/api/ai/analyses": {
       "get": { "summary": "Analyses déjà produites pour une alerte ou un incident (20 dernières)", "description": "Rôle minimal : viewer.",
         "parameters": [{ "name": "target", "in": "query", "required": true, "schema": { "type": "string", "format": "uuid" } }],
@@ -116,6 +121,11 @@
           { "name": "size", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 } }
         ],
         "responses": { "200": { "description": "{ total, timed_out, hits }" }, "400": { "description": "Paramètres hors bornes" }, "401": { "$ref": "#/components/responses/Unauthorized" } } }
+    },
+    "/api/search/assist": {
+      "post": { "summary": "Recherche en langage naturel (assistant)", "description": "Rôle minimal : analyst. Le modèle propose un plan (cible, 4 filtres au plus sur des champs autorisés, fenêtre de 1 à 168 h) ; siem-ai le vérifie (valeurs ancrées dans la question), siem-api le revalide puis lance lui-même une recherche bornée (50 résultats, délai 5 s). Plan et résultats sont renvoyés ; chaque demande est tracée (ai_analysis, kind search) et journalisée (ai.search). Header X-SIEM-Request obligatoire ; quota partagé avec l'assistant.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["question"], "properties": { "question": { "type": "string", "maxLength": 300 } } } } } },
+        "responses": { "200": { "description": "{ id, status (verified|rejected|error), reason, question, output (plan), results { total, hits }, generated_by_ai }" }, "400": { "description": "Question vide ou trop longue" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "429": { "description": "Quota atteint" }, "503": { "description": "Assistant désactivé" } } }
     },
     "/api/audit/verify": {
       "get": { "summary": "Vérifier la chaîne du journal d'audit (PostgreSQL)", "description": "Rôle minimal : admin.",

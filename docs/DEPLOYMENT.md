@@ -62,6 +62,8 @@ cargo run -q -p siemctl -- user add <nom> --role responder
 
 L'ancienne clé `SOAR_API_TOKEN` de `.env` n'est plus lue. Pour Dashboards, des comptes analystes nominatifs se créent avec `./scripts/add_os_user.ps1` (voir [SOAR.md](SOAR.md)).
 
+**Passage au lot 12b.** Reconstruire les images de `siem-api` (`docker compose build siem-api-migrate`, qui construit `siem-lab/api:dev`) et de `siem-ai` (`docker compose --profile ai build siem-ai`), puis `docker compose --profile ai up -d`. La migration `20261221000001` (recherche tracée dans `ai_analysis`) est appliquée par `siem-api-migrate`. Le fournisseur distant reste **désactivé** : pour l'activer, renseigner `AI_REMOTE_URL`, `AI_REMOTE_MODEL` et `AI_REMOTE_KEY` dans `.env`, puis ajouter `-f docker-compose.yml -f docker-compose.ai-remote.yml` aux commandes Compose (lire d'abord [AI_ENGINE.md](AI_ENGINE.md) §16).
+
 **Passage au lot 12a (assistant SOC).** `./scripts/init_env.ps1` ajoute les réglages `AI_*` et `OLLAMA_CPUS`. Le script d'initialisation des certificats a changé : reconstruire l'image d'initialisation pour que `certs-init` émette le certificat serveur de `siem-ai`, puis installer le modèle (environ 2,5 Go, la seule étape qui a besoin d'Internet) :
 
 ```powershell

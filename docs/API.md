@@ -32,6 +32,8 @@ Comptes nominatifs (`secrets/siem-users.yml`, `siemctl user add`, voir [SOAR.md]
 | `POST /api/alerts/{id}/transition`, `POST /api/alerts/{id}/assign` | ❌ 403 | ✅ | ✅ | ✅ |
 | `POST /api/alerts/{id}/assist`, `POST /api/incidents/{id}/assist` (lot 12) | ❌ 403 | ✅ | ✅ | ✅ |
 | `GET /api/ai/analyses?target=` (lot 12) | ✅ | ✅ | ✅ | ✅ |
+| `GET /api/alerts/priority` (lot 12b) | ✅ | ✅ | ✅ | ✅ |
+| `POST /api/search/assist` (lot 12b) | ❌ 403 | ✅ | ✅ | ✅ |
 | `GET /api/actions`, `GET /api/actions/{id}` | ✅ | ✅ | ✅ | ✅ |
 | `POST /api/actions/{id}/{approve, reject, rollback}` | ❌ 403 | ❌ 403 | ✅ | ✅ |
 | `GET /api/audit/verify` | ❌ | ❌ | ❌ | ✅ |
@@ -93,6 +95,11 @@ Routes `/api/incidents...` (lecture dès `viewer`, travail dès `analyst`) : lis
 ## 5 quater. Assistant SOC (lot 12)
 
 `POST /api/alerts/{id}/assist` et `POST /api/incidents/{id}/assist` (dès `analyst`, quota `AI_MAX_PER_MINUTE` par compte, sinon 429) : `siem-api` construit le contexte avec ses outils en lecture seule, l'envoie à `siem-ai` par TLS mutuel, enregistre le résultat dans `ai_analysis` et l'inscrit au journal d'audit (`ai.analysis`). La réponse est **vérifiée** (`verified`), **rejetée** par les garde-fous (`rejected`, avec la raison) ou en **erreur** ; elle porte `generated_by_ai: true`. Aucun état ne change à la suite d'une analyse. Détails : [AI_ENGINE.md](AI_ENGINE.md) §8 à §12.
+
+## 5 quinquies. Priorisation et recherche en langage naturel (lot 12b)
+
+- `GET /api/alerts/priority?limit=` (dès `viewer`, 50 par défaut, 200 au plus) : alertes **ouvertes** classées par priorité. Priorité = risque (ou poids du niveau si l'alerte n'a pas de score) × (0,5 + précision passée de la règle), la précision étant lissée (Laplace) sur les verdicts des 90 derniers jours. Chaque alerte porte `priority`, `priority_explain` (phrase en français) et `rule_history`. **Simple ordre de lecture** : ni le statut, ni le niveau, ni la visibilité d'une alerte ne changent. Pas d'IA générative : calcul déterministe en SQL.
+- `POST /api/search/assist` `{question}` (dès `analyst`, 300 caractères au plus, quota partagé avec l'assistant) : le modèle propose un **plan** (cible `events` ou `alerts`, 4 filtres au plus sur une liste de champs autorisés, mots-clés, fenêtre de 1 à 168 h). `siem-ai` le vérifie (valeurs libres présentes dans la question), `siem-api` le **revalide** puis construit et lance lui-même une recherche bornée (50 résultats, délai 5 s). La réponse contient le plan et les résultats ; la demande est tracée dans `ai_analysis` (`kind = search`, question et plan) et journalisée (`ai.search`). Détails : [AI_ENGINE.md](AI_ENGINE.md) §14 et §15.
 
 ## 5 bis. Actions de réponse (lot 6b)
 

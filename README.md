@@ -35,6 +35,7 @@ La suite est organisée en **lots** (audit, architecture cible et roadmap dans [
 | 10 | Détections statistiques déterministes (`new_term`, `spike`) sur règles Sigma d'entrée, état persisté ; faux positifs du bruit bénin ramenés de 55 à 0 (précision 39,6 % → 100 %, rappel 100 %) | ✅ |
 | 11 | UEBA (profil `ai`, optionnel) : service Python `siem-ai`, agrégats horaires d'authentification par compte, PyOD ECOD, anomalies publiées comme événements puis transformées en alertes `low` expliquées par une règle Sigma ; évaluation synthétique : précision 94,7 %, rappel 75,0 % | ✅ |
 | 12a | Assistant SOC (profil `ai`) : résumé d'alerte ou d'incident par un modèle local (Ollama, `qwen3:4b`), contexte construit en lecture seule par `siem-api`, réponse vérifiée (schéma, citations, ancrage), tracée et sans aucun effet ; évaluation face à 20 injections de prompt | ✅ |
+| 12b | Priorisation des alertes ouvertes par la précision passée de chaque règle (calcul déterministe et expliqué) ; recherche en langage naturel : le modèle propose un plan vérifié, `siem-api` lance la recherche bornée ; fournisseur distant optionnel, désactivé par défaut, avec pseudonymisation | ✅ |
 
 ## Architecture
 
@@ -363,7 +364,9 @@ Détails : [docs/INCIDENT_MANAGEMENT.md](docs/INCIDENT_MANAGEMENT.md). Vérifica
 
 Le même profil démarre l'**assistant SOC**. Installer d'abord le modèle (la seule étape qui a besoin d'Internet) avec `./scripts/pull_model.ps1`. Sur une alerte ou un incident de http://localhost:9104, le bouton « Résumé par l'IA » (rôle `analyst`) produit en environ 1 min 30, sur CPU, un résumé dont chaque fait cite ses sources. Le contexte est construit par `siem-api` en lecture seule, la réponse est vérifiée puis tracée, et **rien n'est jamais fait** à partir d'elle.
 
-Détails et évaluation : [docs/AI_ENGINE.md](docs/AI_ENGINE.md). Vérification : `./scripts/check_ai.ps1` (UEBA) et `./scripts/check_assistant.ps1` (assistant, avec une injection de prompt réelle).
+Dans l'interface de triage, l'ordre **« priorité »** classe les alertes ouvertes selon le risque et la précision passée de chaque règle, et la **recherche en langage naturel** traduit une question en plan de recherche affiché puis vérifié, avant toute recherche. Un fournisseur de modèle **distant** est possible mais désactivé par défaut (surcharge `docker-compose.ai-remote.yml`, données pseudonymisées).
+
+Détails et évaluation : [docs/AI_ENGINE.md](docs/AI_ENGINE.md). Vérification : `./scripts/check_ai.ps1` (UEBA) et `./scripts/check_search.ps1` (priorité et recherche), `./scripts/check_assistant.ps1` (assistant, avec une injection de prompt réelle).
 
 ## Sauvegardes et alertes d'exploitation
 
