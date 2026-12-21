@@ -107,6 +107,11 @@ Routes `/api/incidents...` (lecture dès `viewer`, travail dès `analyst`) : lis
 - `GET /api/assets` (dès `viewer`) : inventaire lu au démarrage (`ASSETS_FILE`, `config/assets/assets.yml` ; erreur de syntaxe = refus de démarrer), facteur de chaque criticité et nombre d'alertes ouvertes par actif, plus celles d'hôtes non inventoriés. La file `GET /api/alerts/priority` porte désormais `asset` (nom, criticité, responsable) et une explication complétée. Voir [RISK_ENGINE.md](RISK_ENGINE.md) §3 bis.
 - `GET /api/reports/soc?days=&sections=&format=` (dès `viewer`) : rapport périodique en JSON ou Markdown ; période de 1 à 90 jours, sections `alerts`, `incidents`, `soar`, `ai`, `assets` ; paramètre invalide = 400 ; génération journalisée (`report.generate`). Voir [INCIDENT_MANAGEMENT.md](INCIDENT_MANAGEMENT.md) §4 bis.
 
+## 5 septies. Vue « En direct » (lot 15)
+
+- `GET /api/live?minutes=` (dès `viewer`, 1 à 60 minutes, 15 par défaut) : instantané pour la vue En direct, interrogé toutes les 5 s. Histogramme de 30 intervalles (événements et alertes), 30 derniers événements et 30 dernières alertes avec des champs choisis (le document complet reste dans `GET /api/alerts/{id}`), messages tronqués à 200 caractères, 8 sources classées par alertes puis par événements, incidents ouverts dans la fenêtre. Fenêtre hors bornes = 400 ; OpenSearch indisponible = 502.
+- Choix : une **interrogation bornée** plutôt qu'un flux poussé (SSE ou WebSocket) : aucune connexion longue à gérer, aucun droit NATS supplémentaire pour `siem-api`, et la charge est fixe (deux recherches et une requête par appel et par onglet ouvert). Pas d'audit par appel : une lecture toutes les 5 s noierait le journal.
+
 ## 5 bis. Actions de réponse (lot 6b)
 
 `siem-api` relaie les décisions vers l'API interne de `siem-soar` (`https://siem-soar:9102/v1/actions...`), en TLS mutuel avec son certificat `siem-api`. Le SOAR refuse toute autre identité pendant la poignée de main.

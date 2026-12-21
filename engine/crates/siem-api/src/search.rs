@@ -234,6 +234,19 @@ impl OpenSearch {
         }))
     }
 
+    /// Réponse brute (hits et agrégations) d'une recherche bornée : réservée aux
+    /// modules qui construisent eux-mêmes leur requête et filtrent la sortie (lot 15)
+    pub async fn search_raw(&self, s: &BoundedSearch) -> Result<Value> {
+        self.post(
+            &format!(
+                "/{}/_search?ignore_unavailable=true&allow_no_indices=true",
+                s.index
+            ),
+            &s.body,
+        )
+        .await
+    }
+
     /// Événement par identifiant (7 derniers jours, preuve d'incident) : (index, _source)
     pub async fn event_by_id(&self, id: &str) -> Result<Option<(String, Value)>> {
         let v = self

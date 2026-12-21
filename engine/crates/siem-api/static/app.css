@@ -199,3 +199,49 @@ td.entity .sub { color: var(--muted); }
 .ai > button { align-self: flex-start; }
 #sout, #nlout { margin-top: .8rem; } #sout .note { margin-bottom: .5rem; }
 @media (max-width: 760px) { .topbar p, .who { display: none; } .topbar h1 { font-size: 1.05rem; } }
+
+/* --- En direct (lot 15) --- */
+.live-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--faint); flex: none; }
+.live-dot.on { background: var(--ok); box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 60%, transparent); animation: pulse 1.8s ease-out infinite; }
+.live-dot.off { background: var(--high); }
+.nav .live-dot { margin-left: auto; background: var(--ok); width: 7px; height: 7px; }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 55%, transparent); } 70% { box-shadow: 0 0 0 8px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
+.live-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .7rem 1rem; flex-wrap: wrap; }
+.live-status { display: flex; align-items: center; gap: .6rem; }
+.live-banner { display: flex; align-items: center; gap: .7rem; flex-wrap: wrap; padding: .75rem 1rem; border-radius: var(--radius); background: var(--crit-bg); border: 1px solid color-mix(in srgb, var(--crit) 45%, var(--line)); animation: arrive .4s ease-out; }
+.live-banner b { color: var(--crit); }
+.chart { width: 100%; height: 160px; display: block; }
+.chart .grid { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.chart .hit { fill: transparent; }
+.chart g:hover .hit { fill: var(--accent-bg); }
+.chart .ev { fill: color-mix(in srgb, var(--accent) 55%, transparent); }
+.chart .al { fill: var(--crit); }
+.axis { display: flex; justify-content: space-between; color: var(--faint); font-size: .75rem; margin-top: .3rem; }
+.key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin: 0 .3rem 0 .6rem; vertical-align: -1px; }
+.key.ev { background: color-mix(in srgb, var(--accent) 55%, transparent); margin-left: 0; }
+.key.al { background: var(--crit); }
+.live-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .9rem; }
+.feed { list-style: none; margin: 0; padding: 0; max-height: 460px; overflow-y: auto; }
+.feed li { display: grid; grid-template-columns: 4.6rem auto minmax(0, 1fr) auto; align-items: center; gap: .6rem; padding: .5rem 1rem; border-bottom: 1px solid var(--line); font-size: .84rem; }
+.feed li:last-child { border-bottom: 0; }
+.feed li.empty { display: block; color: var(--muted); }
+.feed li.clickable { cursor: pointer; }
+.feed li.clickable:hover, .feed li.clickable:focus-visible { background: var(--panel-2); }
+.feed li.fresh { animation: arrive 2.5s ease-out; box-shadow: inset 3px 0 0 var(--crit); }
+@keyframes arrive { from { background: var(--crit-bg); } to { background: transparent; } }
+.feed .when { color: var(--faint); font-variant-numeric: tabular-nums; font-size: .78rem; }
+.feed .what { display: flex; flex-direction: column; min-width: 0; }
+.feed .what > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.feed .sub { color: var(--muted); font-size: .76rem; }
+.feed .tag { color: var(--muted); font-size: .75rem; white-space: nowrap; }
+.outcome { font-size: .72rem; font-weight: 650; padding: .05rem .45rem; border-radius: 5px; background: var(--panel-2); color: var(--muted); }
+.outcome.failure { color: var(--crit); background: var(--crit-bg); }
+.outcome.success { color: var(--ok); background: var(--ok-bg); }
+td.hot { color: var(--crit); font-weight: 700; }
+td.riskcell { display: flex; align-items: center; gap: .6rem; min-width: 160px; }
+.riskbar { width: 120px; height: 8px; flex: none; }
+.riskbar .track { fill: var(--panel-2); }
+.riskbar .fill { fill: var(--low); } .riskbar .fill.high { fill: var(--high); } .riskbar .fill.crit { fill: var(--crit); }
+@media (max-width: 1100px) { .live-grid { grid-template-columns: 1fr; } }
+@media (max-width: 760px) { .feed li { grid-template-columns: 4.2rem minmax(0, 1fr) auto; } .feed li > .pill, .feed li > .chip { display: none; } }
+@media (prefers-reduced-motion: reduce) { .live-dot.on, .feed li.fresh, .live-banner { animation: none; } }

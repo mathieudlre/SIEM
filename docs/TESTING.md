@@ -1,3 +1,4 @@
+| Vue En direct (lot 15) | Tests unitaires (`live::tests` : bornes, requêtes, mise en forme, réponses partielles) ; `check_api.ps1` (bornes, champs, 400, 401) ; contrôle visuel avec une attaque réelle | `cargo test -p siem-api` ; `./scripts/check_api.ps1` | Job `rust` (tests unitaires) ; reste **manuel** ou sur le lab |
 # Tests
 
 ## Niveaux de test
@@ -40,7 +41,7 @@
 | Bout en bout | `scripts/check_phase0.ps1` à `check_phase7.ps1` | Stack démarrée | **Non** (exige la stack complète, voir limites) |
 | Simulation d'attaques | `scripts/simulate_attacks.sh` | `bash scripts/simulate_attacks.sh` | **Non** |
 
-État au lot 13b : **46 tests Python** (`siem-ai`) et **201 tests Rust** (le test des règles vérifie 72 cas de détection, dont 3 pour la règle UEBA), dont 13 qui exigent PostgreSQL (sautés sans `SIEM_TEST_DATABASE_URL`, exécutés par le job CI « api-db ») (dont un test HTTPS de bout en bout de `lab-agent`, une poignée de main mTLS en mémoire, les décisions SOAR relayées par siem-api et journalisées avant l'appel, l'écoute interne qui impose l'acteur du SOAR, la détection de falsification du journal d'audit et chaque raison de rejet d'un événement), 69 cas de détection (18 règles), 8 scénarios statistiques (4 règles), 7 scénarios de corrélation, 43 tests Vector en 6 fichiers, 15 alertes d'exploitation testées par promtool.
+État au lot 15 : **46 tests Python** (`siem-ai`) et **205 tests Rust** (le test des règles vérifie 72 cas de détection, dont 3 pour la règle UEBA), dont 13 qui exigent PostgreSQL (sautés sans `SIEM_TEST_DATABASE_URL`, exécutés par le job CI « api-db ») (dont un test HTTPS de bout en bout de `lab-agent`, une poignée de main mTLS en mémoire, les décisions SOAR relayées par siem-api et journalisées avant l'appel, l'écoute interne qui impose l'acteur du SOAR, la détection de falsification du journal d'audit et chaque raison de rejet d'un événement), 69 cas de détection (18 règles), 8 scénarios statistiques (4 règles), 7 scénarios de corrélation, 43 tests Vector en 6 fichiers, 15 alertes d'exploitation testées par promtool.
 
 ## Commandes locales équivalentes à la CI
 

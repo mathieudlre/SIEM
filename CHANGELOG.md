@@ -5,6 +5,12 @@ Les phases 0 à 7 ont été reconstituées à partir de l'historique Git.
 
 ## [Non publié]
 
+### Lot 15 — Vue « En direct »
+#### Ajouté
+- **Vue « En direct »** dans l'interface SOC, première entrée de la navigation : point d'état, fenêtre de 5 min, 15 min ou 1 h, pause ; indicateurs (événements par minute, alertes par niveau, sources actives, incidents ouverts) ; histogramme événements et alertes en SVG ; flux des 30 dernières alertes (nouvelles mises en évidence, clic vers le détail) et des 30 derniers événements (capteur, résultat, compte, hôte, flux réseau) ; sources classées par alertes puis par événements, avec le risque maximal ; bandeau quand un incident s'ouvre. Actualisation toutes les 5 s, seulement quand la vue est affichée et l'onglet visible.
+- `GET /api/live?minutes=1..60` (dès `viewer`) : instantané borné (deux recherches OpenSearch avec délai de 5 s, une requête PostgreSQL ; champs renvoyés choisis, message tronqué à 200 caractères ; 8 sources au plus). Pas d'inscription au journal d'audit par appel.
+- `check_api.ps1` : contrôle de l'instantané (bornes, champs, 400 hors fenêtre, 401 sans jeton).
+
 ### Correctif — sauvegardes PostgreSQL vides annoncées comme réussies
 - Quand PostgreSQL était injoignable (panne du 2026-12-20), `pg-backup.sh` écrivait un fichier `.dump` de **0 octet** et journalisait une réussite : `set -e` est ignoré par `sh` dans une fonction appelée depuis un `if`. Les erreurs de `pg_dump` sont désormais vérifiées explicitement, et chaque fichier est relu (signature `PGDMP`, `pg_restore --list`) avant d'être gardé.
 - La rétention ne s'applique plus qu'après une sauvegarde réussie : une panne longue ne supprime plus la dernière sauvegarde valide.

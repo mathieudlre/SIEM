@@ -17,6 +17,7 @@ const STATUS = {
 const VERDICT = { true_positive: 'vrai positif', false_positive: 'faux positif', benign: 'légitime' };
 const LEVEL = { critical: 'critique', high: 'haute', medium: 'moyenne', low: 'basse', informational: 'info' };
 const VIEWS = {
+  direct: ['En direct', 'Activité des capteurs et alertes, actualisée toutes les 5 secondes'],
   alertes: ['Alertes', 'Tri, investigation et réponse'],
   incidents: ['Incidents', 'Cycle de vie, preuves et chronologie'],
   reponse: ['Réponse (SOAR)', 'Actions proposées par les playbooks, validées par des humains'],
@@ -83,6 +84,168 @@ function show(view) {
   $('vsub').textContent = VIEWS[view][1];
   document.title = 'SIEM lab — ' + VIEWS[view][0];
   if (view === 'actifs') { loadAssets(); }
+  if (view === 'direct') { loadLive(); }
+}
+
+// --- En direct (lot 15) ---------------------------------------------------------------
+// Interrogation bornée de /api/live toutes les 5 s, seulement quand la vue est
+// affichée, l'onglet visible et la pause relâchée. Les nouveautés (alertes jamais
+// vues, incident ouvert depuis le dernier passage) sont mises en évidence.
+const SVG = 'http://www.w3.org/2000/svg';
+const live = { paused: false, busy: false, seenAlerts: null, seenIncidents: null, last: null };
+const clock = (t) => (t ? new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '');
+function svg(tag, attrs, parent) {
+  const e = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) { e.setAttribute(k, String(v)); }
+  if (parent) { parent.appendChild(e); }
+  return e;
+}
+function svgTitle(node, text) { const t = svg('title', {}, node); t.textContent = text; }
+
+function liveVisible() { return !$('v-direct').hidden && document.visibilityState === 'visible'; }
+
+function renderChart(d) {
+  const box = $('livechart'); box.replaceChildren();
+  const W = 600, H = 140, pts = d.timeline || [];
+  $('liveint').textContent = 'un trait = ' + d.interval_seconds + ' s';
+  $('livefrom').textContent = 'il y a ' + d.window_minutes + ' min';
+  for (const y of [0.25, 0.5, 0.75]) { svg('line', { x1: 0, x2: W, y1: H * y, y2: H * y, class: 'grid' }, box); }
+  if (!pts.length) { return; }
+  const maxE = Math.max(1, ...pts.map((p) => p.events));
+  const maxA = Math.max(1, ...pts.map((p) => p.alerts));
+  const bw = W / pts.length;
+  pts.forEach((p, i) => {
+    const x = i * bw;
+    const g = svg('g', {}, box);
+    svgTitle(g, clock(p.t) + ' — ' + p.events + ' événement(s), ' + p.alerts + ' alerte(s)');
+    svg('rect', { x: x, y: 0, width: bw, height: H, class: 'hit' }, g);
+    const he = (p.events / maxE) * (H - 6);
+    if (p.events) { svg('rect', { x: x + 1, y: H - he, width: Math.max(1, bw - 2), height: he, rx: 2, class: 'ev' }, g); }
+    if (p.alerts) {
+      const ha = Math.max(6, (p.alerts / maxA) * (H * 0.6));
+      svg('rect', { x: x + bw * 0.3, y: H - ha, width: Math.max(2, bw * 0.4), height: ha, rx: 2, class: 'al' }, g);
+    }
+  });
+}
+
+function renderAlertFeed(list) {
+  const ul = $('liveal'); ul.replaceChildren();
+  const first = live.seenAlerts === null;
+  if (first) { live.seenAlerts = new Set(); }
+  if (!list.length) { ul.appendChild(el('li', 'empty', 'Aucune alerte dans la fenêtre.')); return; }
+  for (const a of list) {
+    const row = el('li', 'clickable');
+    if (!first && !live.seenAlerts.has(a.id)) { row.classList.add('fresh'); }
+    live.seenAlerts.add(a.id);
+    row.appendChild(el('span', 'when', clock(a.ts)));
+    row.appendChild(el('span', 'pill ' + (a.level || ''), LEVEL[a.level] || a.level || '—'));
+    const main = el('span', 'what'); main.appendChild(el('b', null, a.rule || 'alerte'));
+    const ent = [a.source_ip, a.user, a.host].filter(Boolean).join(' · ');
+    if (ent) { main.appendChild(el('span', 'mono sub', ent)); }
+    row.appendChild(main);
+    row.appendChild(el('span', 'tag', [a.technique, a.risk != null ? 'risque ' + a.risk : null].filter(Boolean).join(' · ')));
+    row.tabIndex = 0;
+    const open = () => { location.hash = '#alertes'; detail(a.id); };
+    row.addEventListener('click', open);
+    row.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { open(); } });
+    ul.appendChild(row);
+  }
+  if (live.seenAlerts.size > 2000) { live.seenAlerts = new Set(list.map((a) => a.id)); }
+}
+
+function renderEventFeed(list) {
+  const ul = $('liveev'); ul.replaceChildren();
+  if (!list.length) { ul.appendChild(el('li', 'empty', 'Aucun événement dans la fenêtre.')); return; }
+  for (const e of list) {
+    const row = el('li');
+    row.appendChild(el('span', 'when', clock(e.ts)));
+    row.appendChild(el('span', 'chip', e.module || '?'));
+    const main = el('span', 'what');
+    const t = el('span', null, e.action || e.message || e.category || '');
+    if (e.message && e.message !== t.textContent) { t.title = e.message; }
+    main.appendChild(t);
+    const flow = [e.source_ip, e.destination_ip].filter(Boolean).join(' → ');
+    const ent = [e.user, e.host, flow].filter(Boolean).join(' · ');
+    if (ent) { main.appendChild(el('span', 'mono sub', ent)); }
+    row.appendChild(main);
+    if (e.outcome) { row.appendChild(el('span', 'outcome ' + e.outcome, e.outcome === 'failure' ? 'échec' : e.outcome === 'success' ? 'succès' : e.outcome)); }
+    ul.appendChild(row);
+  }
+}
+
+function renderSources(list) {
+  const rows = $('livesrc'); rows.replaceChildren();
+  if (!list.length) { emptyRow(rows, 4, 'Aucune adresse source dans la fenêtre.'); return; }
+  for (const s of list) {
+    const tr = document.createElement('tr');
+    cell(tr, s.ip, 'mono');
+    cell(tr, s.alerts, 'num' + (s.alerts ? ' hot' : ''));
+    cell(tr, s.events, 'num');
+    const td = cell(tr, '', 'riskcell');
+    const bar = svg('svg', { viewBox: '0 0 100 8', preserveAspectRatio: 'none', class: 'riskbar', 'aria-hidden': 'true' }, td);
+    svg('rect', { x: 0, y: 0, width: 100, height: 8, rx: 4, class: 'track' }, bar);
+    if (s.max_risk) { svg('rect', { x: 0, y: 0, width: Math.min(100, s.max_risk), height: 8, rx: 4, class: s.max_risk >= 70 ? 'fill crit' : s.max_risk >= 40 ? 'fill high' : 'fill' }, bar); }
+    td.appendChild(el('span', 'num', s.max_risk ? String(Math.round(s.max_risk)) : '—'));
+    rows.appendChild(tr);
+  }
+}
+
+function renderIncidents(list) {
+  $('live-inc').textContent = String(list.length);
+  const ids = new Set(list.map((i) => i.id));
+  const fresh = live.seenIncidents === null ? [] : list.filter((i) => !live.seenIncidents.has(i.id));
+  live.seenIncidents = new Set([...(live.seenIncidents || []), ...ids]);
+  if (!fresh.length) { return; }
+  const i = fresh[0];
+  const b = $('liveinc'); b.replaceChildren();
+  b.appendChild(el('b', null, 'Nouvel incident'));
+  b.appendChild(el('span', 'pill ' + i.severity, LEVEL[i.severity] || i.severity));
+  b.appendChild(el('span', null, i.title + ' · ' + i.alert_count + ' alerte(s)' + (fresh.length > 1 ? ' · et ' + (fresh.length - 1) + ' autre(s)' : '')));
+  button(b, 'Ouvrir', () => { location.hash = '#incidents'; showIncident(i.id); b.hidden = true; }, 'small primary');
+  button(b, 'Masquer', () => { b.hidden = true; }, 'small ghost');
+  b.hidden = false;
+  say('Nouvel incident : ' + i.title);
+}
+
+async function loadLive() {
+  if (live.busy || live.paused || !liveVisible()) { return; }
+  live.busy = true;
+  try {
+    const d = await api('/api/live?minutes=' + encodeURIComponent($('livewin').value));
+    live.last = Date.now();
+    $('livestate').textContent = 'En direct';
+    $('livedot').className = 'live-dot on';
+    $('liveupd').textContent = 'mis à jour à ' + clock(d.generated_at);
+    const epm = d.events.total / d.window_minutes;
+    $('live-epm').textContent = epm >= 10 ? String(Math.round(epm)) : epm.toFixed(1).replace('.', ',');
+    $('live-epm-sub').textContent = d.events.total + ' événement(s) en ' + d.window_minutes + ' min';
+    $('live-al').textContent = String(d.alerts.total);
+    $('live-al-sub').textContent = d.alerts.by_level.length ? 'par niveau : ' + d.alerts.by_level.map((l) => (LEVEL[l.key] || l.key) + ' ' + l.count).join(' · ') : 'dans la fenêtre';
+    $('live-src').textContent = String(d.sources.length);
+    renderChart(d);
+    renderAlertFeed(d.alerts.latest);
+    renderEventFeed(d.events.latest);
+    renderSources(d.sources);
+    renderIncidents(d.incidents || []);
+  } catch (e) {
+    $('livestate').textContent = 'Connexion perdue';
+    $('livedot').className = 'live-dot off';
+    $('liveupd').textContent = e.message;
+  } finally { live.busy = false; }
+}
+
+function wireLive() {
+  $('livewin').addEventListener('change', () => { live.seenAlerts = null; live.seenIncidents = null; loadLive(); });
+  $('livepause').addEventListener('click', () => {
+    live.paused = !live.paused;
+    $('livepause').textContent = live.paused ? 'Reprendre' : 'Pause';
+    $('livepause').setAttribute('aria-pressed', String(live.paused));
+    $('livestate').textContent = live.paused ? 'En pause' : 'En direct';
+    $('livedot').className = 'live-dot ' + (live.paused ? 'off' : 'on');
+    if (!live.paused) { loadLive(); }
+  });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { loadLive(); } });
+  setInterval(loadLive, 5000);
 }
 
 // --- Indicateurs ----------------------------------------------------------------
@@ -507,6 +670,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   $('who').textContent = me.name;
   $('role').textContent = ROLE[me.role] || me.role;
   $('avatar').textContent = (me.name || '?').slice(0, 2);
+  wireLive();
   show(location.hash.slice(1));
   reportLinks();
   wireIncidents();

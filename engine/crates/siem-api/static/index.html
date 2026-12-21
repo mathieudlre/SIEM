@@ -10,6 +10,7 @@
     <div>SIEM lab<small>Centre de supervision</small></div>
   </div>
   <nav class="nav" aria-label="Sections">
+    <a href="#direct" data-view="direct"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>En direct<span class="live-dot" id="nav-live" aria-hidden="true"></span></a>
     <a href="#alertes" data-view="alertes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>Alertes<span class="count" id="nav-alerts"></span></a>
     <a href="#incidents" data-view="incidents"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18v13H3z"/><path d="M8 7V4h8v3M3 12h18"/></svg>Incidents<span class="count" id="nav-incidents"></span></a>
     <a href="#reponse" data-view="reponse"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></svg>Réponse (SOAR)<span class="count" id="nav-actions"></span></a>
@@ -32,6 +33,43 @@
 <p id="msg" class="toast" role="status" aria-live="polite"></p>
 
 <main id="main">
+<!-- ===================== En direct (lot 15) ===================== -->
+<section id="v-direct" class="view" hidden>
+  <div class="card live-head">
+    <div class="live-status"><span class="live-dot on" id="livedot" aria-hidden="true"></span><b id="livestate">En direct</b><span class="note" id="liveupd"></span></div>
+    <div class="toolbar">
+      <label class="field" for="livewin">Fenêtre
+        <select id="livewin"><option value="5">5 minutes</option><option value="15" selected>15 minutes</option><option value="60">1 heure</option></select></label>
+      <button id="livepause" type="button" aria-pressed="false">Pause</button>
+    </div>
+  </div>
+  <div id="liveinc" class="live-banner" hidden role="alert"></div>
+  <div class="kpis">
+    <div class="card kpi info"><span>Événements par minute</span><strong id="live-epm">—</strong><small id="live-epm-sub">moyenne sur la fenêtre</small></div>
+    <div class="card kpi crit"><span>Alertes</span><strong id="live-al">—</strong><small id="live-al-sub">dans la fenêtre</small></div>
+    <div class="card kpi high"><span>Sources actives</span><strong id="live-src">—</strong><small>adresses IP vues</small></div>
+    <div class="card kpi ok"><span>Incidents ouverts</span><strong id="live-inc">—</strong><small>dans la fenêtre</small></div>
+  </div>
+  <div class="card">
+    <div class="card-head"><div><h2>Activité</h2><p><span class="key ev"></span>événements <span class="key al"></span>alertes · <span id="liveint"></span></p></div></div>
+    <div class="card-body">
+      <svg id="livechart" class="chart" viewBox="0 0 600 140" preserveAspectRatio="none" role="img" aria-label="Événements et alertes par intervalle"></svg>
+      <div class="axis"><span id="livefrom"></span><span>maintenant</span></div>
+    </div>
+  </div>
+  <div class="live-grid">
+    <div class="card"><div class="card-head"><div><h2>Dernières alertes</h2><p>Cliquer pour ouvrir le détail et trier.</p></div></div><ul id="liveal" class="feed"></ul></div>
+    <div class="card"><div class="card-head"><div><h2>Derniers événements</h2><p>Logs normalisés, tous capteurs confondus.</p></div></div><ul id="liveev" class="feed"></ul></div>
+  </div>
+  <div class="card">
+    <div class="card-head"><div><h2>Sources les plus actives</h2><p>Classées par alertes, puis par événements.</p></div></div>
+    <div class="table-wrap">
+      <table><thead><tr><th>Adresse source</th><th>Alertes</th><th>Événements</th><th>Risque max</th></tr></thead>
+      <tbody id="livesrc"></tbody></table>
+    </div>
+  </div>
+</section>
+
 <!-- ===================== Alertes ===================== -->
 <section id="v-alertes" class="view" aria-labelledby="vtitle">
   <div class="kpis">
