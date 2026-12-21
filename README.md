@@ -1,3 +1,4 @@
+| 15 | Vue « En direct » : activité des capteurs et alertes actualisée toutes les 5 s, sources les plus actives, bandeau à l'ouverture d'un incident (`GET /api/live`, borné) | ✅ |
 # SIEM hybride de lab
 
 Un SIEM de homelab pour apprendre. La collecte, le stockage et la visualisation reposent sur des briques open source éprouvées (Vector, NATS JetStream, OpenSearch). La détection, la corrélation et la réponse sont assurées par un **moteur maison écrit en Rust**.

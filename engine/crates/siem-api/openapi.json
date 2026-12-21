@@ -105,6 +105,11 @@
       "get": { "summary": "Nombre d'alertes par statut, et ouvertes par niveau", "description": "Rôle minimal : viewer. Totaux exacts pour les indicateurs de l'interface (la liste est paginée).",
         "responses": { "200": { "description": "{ by_status: { new: n, ... }, open_by_level: { high: n, ... } }" }, "401": { "$ref": "#/components/responses/Unauthorized" } } }
     },
+    "/api/live": {
+      "get": { "summary": "Activité récente pour la vue En direct", "description": "Rôle minimal : viewer. Instantané borné, interrogé toutes les 5 s par l'interface : histogramme (30 intervalles), 30 derniers événements et 30 dernières alertes (champs choisis, message tronqué à 200 caractères), 8 sources les plus actives, incidents ouverts dans la fenêtre. Deux recherches OpenSearch (délai 5 s) et une requête PostgreSQL ; pas d'inscription au journal d'audit par appel.",
+        "parameters": [{ "name": "minutes", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 60, "default": 15 } }],
+        "responses": { "200": { "description": "{ generated_at, window_minutes, interval_seconds, timeline: [{ t, events, alerts }], events: { total, by_module, latest }, alerts: { total, by_level, latest }, sources: [{ ip, events, alerts, max_risk }], incidents: [...] }" }, "400": { "description": "Fenêtre hors de 1 à 60 minutes" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "502": { "description": "OpenSearch indisponible" } } }
+    },
     "/api/alerts/priority": {
       "get": { "summary": "Alertes ouvertes classées par priorité", "parameters": [{ "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 200, "default": 50 } }],
         "description": "Rôle minimal : viewer. Priorité = risque (ou poids du niveau) × (0,5 + précision passée de la règle) ; précision lissée (Laplace) sur les verdicts des 90 derniers jours. N'affecte ni le statut ni le niveau : simple ordre de lecture, expliqué alerte par alerte.",

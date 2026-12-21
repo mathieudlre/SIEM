@@ -122,6 +122,27 @@ try {
         if ($bad.code -ne 400) { throw "30 jours : HTTP $($bad.code)" }
         "$($r.body.total) alerte(s) CloudTrail ; fenêtre de 30 jours refusée (400)"
     }
+    Test-Step 'En direct (lot 15) : instantané borné, champs choisis' {
+        $t0 = Get-Date
+        $r = Invoke-Api 'GET' '/api/live?minutes=60' $tV
+        $ms = [int]((Get-Date) - $t0).TotalMilliseconds
+        if ($r.code -ne 200) { throw "HTTP $($r.code)" }
+        $d = $r.body
+        if ($d.alerts.total -lt 1) { throw 'aucune alerte sur une heure, alors qu''une alerte CloudTrail vient d''être rejouée' }
+        if ($d.timeline.Count -lt 25 -or $d.timeline.Count -gt 32) { throw "histogramme : $($d.timeline.Count) intervalles" }
+        if ($d.alerts.latest.Count -gt 30 -or $d.events.latest.Count -gt 30) { throw 'flux de plus de 30 lignes' }
+        $allowed = 'id', 'ts', 'module', 'category', 'outcome', 'action', 'source_ip', 'destination_ip', 'user', 'host', 'message'
+        foreach ($e in $d.events.latest) {
+            $extra = @($e.PSObject.Properties.Name | Where-Object { $_ -notin $allowed })
+            if ($extra) { throw "champ inattendu dans un événement : $($extra -join ', ')" }
+            if ($e.message -and $e.message.Length -gt 201) { throw "message non tronqué ($($e.message.Length) caractères)" }
+        }
+        $bad = Invoke-Api 'GET' '/api/live?minutes=61' $tV
+        if ($bad.code -ne 400) { throw "61 minutes : HTTP $($bad.code)" }
+        $anon = Invoke-Api 'GET' '/api/live' $null
+        if ($anon.code -ne 401) { throw "sans jeton : HTTP $($anon.code)" }
+        "$($d.alerts.total) alerte(s), $($d.events.total) événement(s), $($d.sources.Count) source(s) sur 1 h en $ms ms ; 61 min : 400 ; sans jeton : 401"
+    }
     Test-Step 'Recopie dans OpenSearch suivie en base : aucun retard (lot 6b)' {
         # Recopie immédiate après chaque changement, reprise chaque minute en cas d'échec
         $deadline = (Get-Date).AddSeconds(90)

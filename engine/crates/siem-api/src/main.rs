@@ -16,6 +16,7 @@ mod incident_db;
 mod incident_web;
 mod ingest;
 mod internal;
+mod live;
 mod priority;
 mod report;
 mod search;

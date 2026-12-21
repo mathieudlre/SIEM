@@ -147,6 +147,10 @@ Chaque lot se termine par : tests exécutés et verts, documentation à jour, en
 - **Réalisé** : refonte visuelle de l'interface de `siem-api` (navigation, indicateurs, détail, recherche, actifs et rapports, thèmes, écrans étroits), sans ressource externe ni relâchement de la CSP ; `GET /api/alerts/counts` pour des indicateurs exacts.
 - **Validation :** vérification dans un navigateur (vues, thèmes, mobile, aucune erreur de CSP) ; tests de `siem-api` et contrôles du lab inchangés.
 
+### Lot 15 — Vue « En direct » (ajouté le 2026-12-21)
+- **Réalisé** : vue d'activité en quasi temps réel (interrogation bornée toutes les 5 s, `GET /api/live`), demandée pendant les tests du 2026-12-21.
+- **Validation :** tests unitaires de la mise en forme et des bornes ; `check_api.ps1` ; bruteforce SSH réel depuis `attacker` suivi dans le navigateur (alertes, événements, bandeau d'incident, liens vers le détail).
+
 ## 4. Améliorations rapides vs structurantes
 
 - **Rapides, faible risque :** lots 0, 1, 2 (et une partie du lot 5 : `Nats-Msg-Id`). Elles peuvent commencer dès ta validation de ce plan.
