@@ -1,11 +1,18 @@
 <!doctype html>
-<html lang="fr"><head><meta charset="utf-8"><title>SIEM lab — Connexion</title>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SIEM lab — Connexion</title>
 <link rel="stylesheet" href="/static/app.css"></head>
 <body class="login">
-<form method="post" action="/login">
-<h1>SIEM lab — triage des alertes</h1>
-<p class="m">{{message}}</p>
+<form method="post" action="/login" class="card login-card">
+<div class="brand">
+  <svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#5b8cff" d="M16 2 4 7v8c0 7.4 5.1 13.6 12 15 6.9-1.4 12-7.6 12-15V7z"/><path fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="m10.5 16.5 3.8 3.8 7.4-8"/></svg>
+  <div>SIEM lab<small>Centre de supervision</small></div>
+</div>
+<h1>Connexion</h1>
+<p class="sub">Compte nominatif : chaque décision est inscrite au journal d'audit.</p>
+<p class="m" role="alert">{{message}}</p>
 <label for="u">Compte</label><input id="u" name="username" autocomplete="username" required autofocus>
 <label for="p">Mot de passe</label><input id="p" name="password" type="password" autocomplete="current-password" required>
-<button type="submit">Se connecter</button>
+<button type="submit" class="primary">Se connecter</button>
+<p class="foot">Accès réservé au lab. Comptes créés par <span class="mono">siemctl user add</span>.</p>
 </form></body></html>

@@ -143,6 +143,10 @@ Chaque lot se termine par : tests exécutés et verts, documentation à jour, en
 - Manifestes Kubernetes / Helm de démonstration du socle ; SBOM publiées ; Grafana provisionné ; action « collecte de preuves » ; inventaire d'actifs ; rapports personnalisables ; import STIX/TAXII si une source réelle existe.
 - **Réalisé (lots 13a et 13b, 2026-12-21)** : Grafana provisionné (profil `observability`), SBOM CycloneDX en artefacts de CI, manifestes Kustomize durcis de la couche applicative (voir [deploy/kubernetes/](../deploy/kubernetes/README.md) et ADR-0011). **Lot 13b** : inventaire d’actifs versionné et criticité dans la priorisation, rapport SOC périodique (JSON ou Markdown). **Non retenus** : import STIX/TAXII (aucune source réelle disponible, condition de la roadmap) ; action « collecte de preuves » sur l'agent (exécution de commandes sur un hôte : risque élevé pour un lot optionnel, à reprendre avec une liste fermée de collectes en lecture seule).
 
+### Lot 14 — Interface SOC (ajouté le 2026-12-21)
+- **Réalisé** : refonte visuelle de l'interface de `siem-api` (navigation, indicateurs, détail, recherche, actifs et rapports, thèmes, écrans étroits), sans ressource externe ni relâchement de la CSP ; `GET /api/alerts/counts` pour des indicateurs exacts.
+- **Validation :** vérification dans un navigateur (vues, thèmes, mobile, aucune erreur de CSP) ; tests de `siem-api` et contrôles du lab inchangés.
+
 ## 4. Améliorations rapides vs structurantes
 
 - **Rapides, faible risque :** lots 0, 1, 2 (et une partie du lot 5 : `Nats-Msg-Id`). Elles peuvent commencer dès ta validation de ce plan.

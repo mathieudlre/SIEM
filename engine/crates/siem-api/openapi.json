@@ -101,6 +101,10 @@
           "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "404": { "description": "Incident inconnu" },
           "429": { "description": "Quota d'analyses atteint" }, "503": { "description": "Assistant désactivé" } } }
     },
+    "/api/alerts/counts": {
+      "get": { "summary": "Nombre d'alertes par statut, et ouvertes par niveau", "description": "Rôle minimal : viewer. Totaux exacts pour les indicateurs de l'interface (la liste est paginée).",
+        "responses": { "200": { "description": "{ by_status: { new: n, ... }, open_by_level: { high: n, ... } }" }, "401": { "$ref": "#/components/responses/Unauthorized" } } }
+    },
     "/api/alerts/priority": {
       "get": { "summary": "Alertes ouvertes classées par priorité", "parameters": [{ "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 200, "default": 50 } }],
         "description": "Rôle minimal : viewer. Priorité = risque (ou poids du niveau) × (0,5 + précision passée de la règle) ; précision lissée (Laplace) sur les verdicts des 90 derniers jours. N'affecte ni le statut ni le niveau : simple ordre de lecture, expliqué alerte par alerte.",

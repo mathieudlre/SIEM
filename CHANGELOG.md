@@ -8,6 +8,17 @@ Les phases 0 à 7 ont été reconstituées à partir de l'historique Git.
 ### Correctif — PostgreSQL revient à la version 17
 - La mise à jour automatique vers `postgres:19-alpine` (PR #34) empêchait PostgreSQL de démarrer, même sur une installation neuve : à partir de la 18, l'image attend un volume monté sur `/var/lib/postgresql`, et une base 17 existante exige une migration `pg_upgrade`. Retour à `postgres:17-alpine` (version de la CI) ; Dependabot ne propose plus de version majeure de PostgreSQL (DEBT-28).
 
+### Lot 14 — Interface SOC
+#### Modifié
+- **Refonte visuelle** de l'interface de `siem-api` (aucune ressource externe, CSP inchangée : ni script ni style en ligne) : thème sombre de centre de supervision, clair si le système le demande ; navigation latérale par sections (Alertes, Incidents, Réponse, Recherche, Actifs et rapports) avec compteurs ; indicateurs clés (nouvelles alertes, critiques et hautes ouvertes, incidents actifs avec MTTA/MTTR, actions à approuver) ; pastilles de sévérité et de statut ; panneau de détail regroupant faits, actions de triage, assistant IA et document JSON ; lignes cliquables ; messages temporaires ; mise en page adaptée aux écrans étroits ; page de connexion assortie.
+- **Nouvelles vues** : recherche directe (en plus de la recherche en langage naturel, avec exemples), inventaire des actifs, générateur de rapport SOC (période, sections, Markdown ou JSON).
+#### Ajouté
+- `GET /api/alerts/counts` (dès `viewer`) : totaux exacts pour les indicateurs (la liste est paginée ; l'ancien compteur plafonnait à 50).
+#### Corrigé
+- Documentation de la recherche directe : la syntaxe `simple_query_string` utilise `|` (OU) et `-` (NON), pas les mots ET/OU/NON, et ne filtre pas par champ.
+#### Vérifié
+- Navigateur, 2026-12-21 : connexion, cinq vues, détail d'alerte, incident, recherche directe (6 résultats pour « Nikto », dont la tentative d'injection affichée comme du texte), tri par priorité, thème clair, affichage mobile ; aucune erreur de CSP. Tests Rust de `siem-api` (45) ; `check_api.ps1` 8/8 et `check_assets.ps1` 7/7 après déploiement.
+
 ### Lot 13b — Inventaire des actifs et rapport SOC
 #### Ajouté
 - **Inventaire des actifs** versionné (`config/assets/assets.yml` : nom, criticité, responsable, noms d'hôte avec joker), relu au démarrage de `siem-api` (`ASSETS_FILE`) ; `GET /api/assets` (dès `viewer`). La priorité de tri est pondérée par la criticité de l'actif visé (× 0,8 à × 1,5), expliquée ; un hôte absent est signalé « non inventorié ». Test d'accord avec `critical_assets` de `rules/attack/risk.yml`.
