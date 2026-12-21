@@ -62,6 +62,22 @@ cargo run -q -p siemctl -- user add <nom> --role responder
 
 L'ancienne clé `SOAR_API_TOKEN` de `.env` n'est plus lue. Pour Dashboards, des comptes analystes nominatifs se créent avec `./scripts/add_os_user.ps1` (voir [SOAR.md](SOAR.md)).
 
+**Passage au lot 12a (assistant SOC).** `./scripts/init_env.ps1` ajoute les réglages `AI_*` et `OLLAMA_CPUS`. Le script d'initialisation des certificats a changé : reconstruire l'image d'initialisation pour que `certs-init` émette le certificat serveur de `siem-ai`, puis installer le modèle (environ 2,5 Go, la seule étape qui a besoin d'Internet) :
+
+```powershell
+docker compose build siem-init
+```
+
+```powershell
+./scripts/pull_model.ps1
+```
+
+```powershell
+docker compose --profile ai up -d --build
+```
+
+`siem-api-migrate` crée la table `ai_analysis`. Sans le profil `ai`, l'assistant répond « siem-ai injoignable » (tracé comme une erreur) ; pour le désactiver complètement, laisser `AI_URL` vide dans `.env`. Vérification : `./scripts/check_assistant.ps1`.
+
 **Passage au lot 11 (UEBA).** Lancer d'abord `./scripts/init_env.ps1` : il ajoute `OPENSEARCH_AI_PASSWORD` et `NATS_AI_PASSWORD`, exigés **même sans** le profil `ai` (NATS et `siem-init` créent toujours le compte, inutilisé tant que le service ne tourne pas). `up -d` recrée NATS (nouvelle variable), qui relit alors sa configuration. Pour démarrer l'UEBA :
 
 ```powershell

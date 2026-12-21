@@ -92,6 +92,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("serve")
     sub.add_parser("publish-test")
     sub.add_parser("healthcheck")
+    a = sub.add_parser("assist-eval", help="évaluation de l'assistant face à l'injection de prompt (Ollama)")
+    a.add_argument("--json", type=Path)
     args = p.parse_args(argv)
 
     if args.cmd == "evaluate":
@@ -107,12 +109,30 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "publish-test":
         print(publish_test())
         return 0
+    if args.cmd == "assist-eval":
+        from .assist import Ollama
+        from .assist_eval import markdown as assist_markdown, run as assist_run
+
+        provider = Ollama()
+        summary = assist_run(provider, provider.name)
+        if args.json:
+            args.json.parent.mkdir(parents=True, exist_ok=True)
+            args.json.write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
+        print(assist_markdown(summary))
+        return 0
     if args.cmd == "healthcheck":
         max_age = 3 * int(os.environ.get("UEBA_INTERVAL_SECS", "3600"))
         return 0 if HEARTBEAT.exists() and time.time() - HEARTBEAT.stat().st_mtime < max_age else 1
     # serve
     interval = int(os.environ.get("UEBA_INTERVAL_SECS", "3600"))
-    log("siem-ai démarré", version=__version__, interval_secs=interval)
+    # Assistant SOC (lot 12) : écoute HTTPS mTLS si son certificat serveur existe
+    tls_dir = Path(os.environ.get("AI_TLS_DIR", "/etc/siem/tls"))
+    assistant = os.environ.get("AI_ASSISTANT", "1") == "1" and (tls_dir / "server.crt").exists()
+    if assistant:
+        from .server import serve as serve_assistant
+
+        serve_assistant()
+    log("siem-ai démarré", version=__version__, interval_secs=interval, assistant=assistant)
     while True:
         try:
             run_once()

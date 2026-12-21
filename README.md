@@ -34,6 +34,7 @@ La suite est organisée en **lots** (audit, architecture cible et roadmap dans [
 | 9 | Couverture ATT&CK générée (`siemctl coverage`, couche ATT&CK Navigator), cycle de vie `status` des règles, mesures reproductibles (`siemctl bench evaluate` et `bench load`, premiers résultats mesurés), masquage des notifications, README allégé | ✅ |
 | 10 | Détections statistiques déterministes (`new_term`, `spike`) sur règles Sigma d'entrée, état persisté ; faux positifs du bruit bénin ramenés de 55 à 0 (précision 39,6 % → 100 %, rappel 100 %) | ✅ |
 | 11 | UEBA (profil `ai`, optionnel) : service Python `siem-ai`, agrégats horaires d'authentification par compte, PyOD ECOD, anomalies publiées comme événements puis transformées en alertes `low` expliquées par une règle Sigma ; évaluation synthétique : précision 94,7 %, rappel 75,0 % | ✅ |
+| 12a | Assistant SOC (profil `ai`) : résumé d'alerte ou d'incident par un modèle local (Ollama, `qwen3:4b`), contexte construit en lecture seule par `siem-api`, réponse vérifiée (schéma, citations, ancrage), tracée et sans aucun effet ; évaluation face à 20 injections de prompt | ✅ |
 
 ## Architecture
 
@@ -96,6 +97,7 @@ L'hôte a 31 Go ; la VM WSL2 de Docker Desktop en voit 16 Go.
 | siem-soar (Rust) | 64 Mo | 6 | Playbooks, API de validation |
 | postgres | 256 Mo | lot 6 | ~42 Mo mesurés (2026-12-19, ~500 alertes) : état des alertes, journal d'audit |
 | siem-api (Rust), siem-api-migrate | 64 Mo chacun | lot 6 | ~7 Mo mesurés ; la migration s'arrête après exécution |
+| ollama (profil `ai`) | 6 Go, 8 CPU | lot 12 | ≈ 3,9 Gio avec `qwen3:4b` chargé (gardé 30 min après un appel) ; image ≈ 8,6 Go |
 | siem-ai (Python, profil `ai`) | 512 Mo, 1 CPU | lot 11 | ~253 Mo mesurés au repos après une passe (2026-12-20) ; image ~975 Mo (numpy, scipy, scikit-learn, PyOD) |
 | **Total socle (fin de projet)** | **≈ 6 Go** | | |
 
@@ -355,11 +357,13 @@ Les alertes graves sont regroupées **automatiquement** en incidents (même adre
 
 Détails : [docs/INCIDENT_MANAGEMENT.md](docs/INCIDENT_MANAGEMENT.md). Vérification de bout en bout : `./scripts/check_incidents.ps1`.
 
-## UEBA (optionnel)
+## IA : UEBA et assistant SOC (optionnels)
 
 `docker compose --profile ai up -d` démarre `siem-ai`. Chaque heure, il apprend la référence d'authentification de chaque compte (7 jours, PyOD ECOD) et signale les heures qui s'en écartent. Il ne crée pas d'alerte lui-même : il publie un événement, que la règle Sigma `ueba_behavior_anomaly` transforme en alerte `low` avec son explication (dimensions en cause, valeurs habituelles). Son compte OpenSearch est en lecture seule et son réseau n'a pas de sortie Internet.
 
-Détails et évaluation : [docs/AI_ENGINE.md](docs/AI_ENGINE.md). Vérification : `./scripts/check_ai.ps1`.
+Le même profil démarre l'**assistant SOC**. Installer d'abord le modèle (la seule étape qui a besoin d'Internet) avec `./scripts/pull_model.ps1`. Sur une alerte ou un incident de http://localhost:9104, le bouton « Résumé par l'IA » (rôle `analyst`) produit en environ 1 min 30, sur CPU, un résumé dont chaque fait cite ses sources. Le contexte est construit par `siem-api` en lecture seule, la réponse est vérifiée puis tracée, et **rien n'est jamais fait** à partir d'elle.
+
+Détails et évaluation : [docs/AI_ENGINE.md](docs/AI_ENGINE.md). Vérification : `./scripts/check_ai.ps1` (UEBA) et `./scripts/check_assistant.ps1` (assistant, avec une injection de prompt réelle).
 
 ## Sauvegardes et alertes d'exploitation
 

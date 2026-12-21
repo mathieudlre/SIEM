@@ -5,6 +5,17 @@ Les phases 0 à 7 ont été reconstituées à partir de l'historique Git.
 
 ## [Non publié]
 
+### Lot 12a — Assistant SOC
+#### Ajouté
+- **Résumé d'alerte et d'incident** par un modèle **local** (Ollama 0.40.25, `qwen3:4b`, Apache 2.0), profil Compose `ai`, réseau interne sans sortie ; `scripts/pull_model.ps1` installe le modèle (seule étape avec Internet).
+- `siem-ai` : écoute HTTPS en TLS mutuel (client `siem-api` seul) ; instructions fixes et versionnées ; données des logs en JSON délimité, échappé et borné ; schéma de réponse borné ; **garde-fous** : citations obligatoires et existantes, ancrage des adresses IP et des empreintes dans les documents cités ; réponse vérifiée, rejetée ou en erreur.
+- `siem-api` : `POST /api/alerts/{id}/assist`, `POST /api/incidents/{id}/assist` (dès `analyst`, quota par compte, 429), `GET /api/ai/analyses` ; contexte construit par des requêtes fixes en lecture seule ; table `ai_analysis` en ajout seul ; journal d'audit `ai.analysis`. **Aucun effet** : ni statut, ni verdict, ni action SOAR.
+- Interface : bouton « Résumé par l'IA », réponse marquée « Généré par IA », faits cités, retraits affichés.
+- Évaluation face à l'injection de prompt (`python -m siem_ai assist-eval`, 20 scénarios avec mots témoins) ; `scripts/check_assistant.ps1` (injection réelle dans un User-Agent) ; DEBT-26 et DEBT-27.
+
+#### Mise à jour
+- `init_env.ps1`, `docker compose build siem-init`, `pull_model.ps1`, puis `docker compose --profile ai up -d --build` (voir `docs/DEPLOYMENT.md`).
+
 ### Lot 11 — UEBA
 #### Ajouté
 - **Service `siem-ai`** (Python 3.12, profil Compose `ai`, ADR-0009) : chaque heure, agrégats d'authentification par compte lus dans OpenSearch (connexions réussies et échouées, adresses et hôtes distincts, rareté de l'heure), référence de 7 jours, PyOD ECOD (Isolation Forest en option), seuil au quantile de contamination, explication par dimension, modèles versionnés (10 conservés).

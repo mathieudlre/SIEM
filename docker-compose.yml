@@ -589,6 +589,9 @@ services:
       - INTERNAL_ADDR=0.0.0.0:9106
       - INTERNAL_CLIENT=siem-soar
       - INCIDENT_RULES_FILE=/etc/siem/incidents/grouping.yml   # regroupement en incidents (lot 7)
+      # Assistant SOC (lot 12, profil « ai ») : siem-ai par TLS mutuel ; vide = désactivé
+      - AI_URL=${AI_URL-https://siem-ai:9110}
+      - AI_MAX_PER_MINUTE=${AI_MAX_PER_MINUTE:-6}
       - API_ADDR=0.0.0.0:9104
       - METRICS_ADDR=0.0.0.0:9105
       - RUST_LOG=info
@@ -608,7 +611,7 @@ services:
     mem_limit: 64m
     ports:
       - "127.0.0.1:9104:9104"   # API et interface de triage (authentifiées)
-    networks: [siem, siem-control]
+    networks: [siem, siem-control, siem-ai]   # siem-ai : assistant SOC (lot 12)
     depends_on:
       siem-api-migrate:
         condition: service_completed_successfully
@@ -657,13 +660,23 @@ services:
       - UEBA_BASELINE_DAYS=${UEBA_BASELINE_DAYS:-7}
       - UEBA_INTERVAL_SECS=${UEBA_INTERVAL_SECS:-3600}
       - UEBA_MODEL_DIR=/models
+      # Assistant SOC (lot 12) : écoute HTTPS (TLS mutuel, client siem-api seul) et
+      # modèle local servi par Ollama, sur le même réseau interne
+      - AI_LISTEN=0.0.0.0:9110
+      - AI_TLS_DIR=/etc/siem/tls
+      - AI_ALLOWED_CLIENT=siem-api
+      - OLLAMA_URL=http://ollama:11434
+      - AI_LLM_MODEL=${AI_LLM_MODEL:-qwen3:4b}
+      - AI_LLM_MAX_TOKENS=${AI_LLM_MAX_TOKENS:-1200}
+      - AI_LLM_TIMEOUT_SECS=${AI_LLM_TIMEOUT_SECS:-240}
+      - AI_LLM_THREADS=${OLLAMA_CPUS:-8}
     secrets:
       - opensearch_ai_password
       - nats_ai_password
     volumes:
       - ai-models:/models             # modèles versionnés (10 derniers conservés)
       - *lab-ca
-      - type: volume                  # client NATS (TLS mutuel)
+      - type: volume                  # client NATS et serveur de l'assistant (TLS mutuel)
         source: certs
         target: /etc/siem/tls
         read_only: true
@@ -680,6 +693,32 @@ services:
       timeout: 10s
       retries: 3
       start_period: 120s
+    restart: unless-stopped
+    logging: *default-logging
+
+  # Modèle de langage LOCAL de l'assistant (lot 12, ADR-0009), profil « ai ».
+  # Réseau interne siem-ai seulement : il ne peut rien télécharger ni rien envoyer.
+  # Le modèle est installé une fois dans le volume par ./scripts/pull_model.ps1.
+  ollama:
+    image: ollama/ollama:0.40.25@sha256:d77166071334b4e4f1047054cbf9492e444b2d34dcd4b4dea571ef3aeeed896d
+    container_name: siem-ollama
+    profiles: [ai]
+    <<: *hardened
+    environment:
+      - OLLAMA_HOST=0.0.0.0:11434
+      - OLLAMA_KEEP_ALIVE=30m          # modèle gardé en mémoire 30 min après un appel
+      - OLLAMA_NUM_PARALLEL=1
+      - OLLAMA_MAX_LOADED_MODELS=1
+    volumes:
+      - ollama-models:/root/.ollama
+    mem_limit: 6g
+    cpus: ${OLLAMA_CPUS:-8}           # inférence sur CPU : le coût principal (docs/AI_ENGINE.md)
+    networks: [siem-ai]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
     restart: unless-stopped
     logging: *default-logging
 
@@ -866,6 +905,7 @@ volumes:
   pg-data:                    # PostgreSQL du plan de contrôle (lot 6)
   pg-backups:                 # sauvegardes pg_dump (lot 6b)
   ai-models:                  # modèles UEBA de siem-ai (lot 11)
+  ollama-models:              # modèle de langage local de l'assistant (lot 12)
 
 # Secrets Compose alimentés par les variables de .env, montés en fichiers
 # dans /run/secrets/ des seuls services qui les déclarent.

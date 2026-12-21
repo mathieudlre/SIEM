@@ -87,6 +87,25 @@
         "responses": { "200": { "description": "Nouvel état" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" },
           "404": { "description": "Alerte inconnue" }, "409": { "description": "Version périmée" }, "422": { "description": "Compte inconnu ou désactivé" } } }
     },
+    "/api/alerts/{id}/assist": {
+      "post": { "summary": "Résumé de l'alerte par l'assistant SOC (lot 12)", "description": "Rôle minimal : analyst. Contexte construit par siem-api (alerte et événement source, lecture seule), analysé par le modèle local de siem-ai, réponse vérifiée (schéma, citations, ancrage des entités). Tracé dans ai_analysis et le journal d'audit ; aucune action ni changement d'état n'en découle. Quota : AI_MAX_PER_MINUTE analyses par minute et par compte.",
+        "parameters": [{ "$ref": "#/components/parameters/AlertId" }, { "$ref": "#/components/parameters/Csrf" }],
+        "responses": { "200": { "description": "{ id, status: verified|rejected|error, output?, reason?, issues, context_ids, provider, prompt_version, latency_ms, usage, generated_by_ai: true }" },
+          "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "404": { "description": "Alerte inconnue" },
+          "429": { "description": "Quota d'analyses atteint" }, "503": { "description": "Assistant désactivé" } } }
+    },
+    "/api/incidents/{id}/assist": {
+      "post": { "summary": "Résumé de l'incident par l'assistant SOC (lot 12)", "description": "Rôle minimal : analyst. Contexte : l'incident, ses alertes (20 au plus) avec leurs événements sources, les 50 dernières entrées de sa timeline. Mêmes garanties que pour une alerte.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }, { "$ref": "#/components/parameters/Csrf" }],
+        "responses": { "200": { "description": "Analyse (même forme que pour une alerte)" },
+          "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "404": { "description": "Incident inconnu" },
+          "429": { "description": "Quota d'analyses atteint" }, "503": { "description": "Assistant désactivé" } } }
+    },
+    "/api/ai/analyses": {
+      "get": { "summary": "Analyses déjà produites pour une alerte ou un incident (20 dernières)", "description": "Rôle minimal : viewer.",
+        "parameters": [{ "name": "target", "in": "query", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": { "200": { "description": "{ analyses: [...] }" }, "400": { "description": "Paramètre target manquant ou invalide" }, "401": { "$ref": "#/components/responses/Unauthorized" } } }
+    },
     "/api/search": {
       "get": { "summary": "Recherche bornée dans les événements ou les alertes", "description": "Rôle minimal : viewer. 100 résultats et 7 jours au plus ; syntaxe simple_query_string sans joker en tête, expression régulière ni recherche floue ; délai de 5 s.",
         "parameters": [

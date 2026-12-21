@@ -80,6 +80,7 @@ issue soar server siem-soar "serverAuth" "DNS:siem-soar"
 issue api server siem-api "serverAuth" "DNS:siem-api"
 issue api client siem-api "clientAuth" "DNS:siem-api"
 issue ai client siem-ai "clientAuth" "DNS:siem-ai"          # UEBA (lot 11) : client NATS
+issue ai server siem-ai "serverAuth" "DNS:siem-ai"          # assistant (lot 12) : écoute pour siem-api
 
 cp "$D/public/ca.crt" "$D/opensearch/ca.crt"
 cp "$D/public/ca.crt" "$D/admin/ca.crt"

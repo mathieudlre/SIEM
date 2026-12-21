@@ -7,4 +7,4 @@ d'action : lecture des événements dans OpenSearch, publication sur un seul
 sujet NATS.
 """
 
-__version__ = "0.11.0"
+__version__ = "0.12.0"
