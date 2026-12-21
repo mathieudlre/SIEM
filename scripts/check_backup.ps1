@@ -70,9 +70,34 @@ function Invoke-PgSql($db, $sql) { (docker compose exec -T postgres psql -U post
 Test-Step 'Service pg-backup actif (sauvegarde quotidienne)' {
     $state = docker inspect -f '{{.State.Status}}' siem-pg-backup 2>$null
     if ($state -ne 'running') { throw "siem-pg-backup : $state" }
-    $last = docker logs siem-pg-backup 2>&1 | Select-String 'sauvegarde /backups' | Select-Object -Last 1
-    if (-not $last) { throw 'aucune sauvegarde réussie dans les logs du service' }
-    "dernière : $(($last.Line -replace '^\[pg-backup\] ', '').Trim())"
+    # le contenu fait foi, pas les logs : un pg_dump en échec a déjà été annoncé
+    # comme une réussite (fichier de 0 octet), avant le correctif de pg-backup.sh
+    # sans guillemets doubles dans sh -c : PowerShell 5.1 les transmet mal
+    $files = @(docker compose exec -T pg-backup sh -c 'cd /backups && wc -c siem-*.dump' 2>$null |
+        ForEach-Object { "$_".Trim() } | Where-Object { $_ -match '^\d+ siem-.*\.dump$' })
+    if (-not $files) { throw 'aucune sauvegarde dans le volume pg-backups' }
+    $empty = @($files | Where-Object { $_ -match '^0 ' } | ForEach-Object { ($_ -split ' ', 2)[1] })
+    if ($empty) {
+        throw "sauvegarde(s) vide(s) : $($empty -join ', ') (à supprimer : docker compose exec pg-backup rm /backups/<nom>)"
+    }
+    $last = ($files | Sort-Object { ($_ -split ' ', 2)[1] } | Select-Object -Last 1) -split ' ', 2
+    docker compose exec -T pg-backup pg_restore --list "/backups/$($last[1])" 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "dernière sauvegarde illisible : $($last[1])" }
+    "$($files.Count) sauvegarde(s) ; dernière : $($last[1]) ($($last[0]) octets, relue par pg_restore)"
+}
+Test-Step 'pg_dump en échec : signalé, sans fichier ni suppression' {
+    $count = { (docker compose exec -T pg-backup sh -c 'ls /backups | grep -c "^siem-.*\.dump$"' 2>$null | Select-Object -Last 1) }
+    $before = & $count
+    # serveur injoignable : rien n écoute sur 127.0.0.1 dans le conteneur (échec immédiat)
+    $out = docker compose exec -T -e PG_HOST=127.0.0.1 pg-backup /bin/sh /pg-backup.sh once 2>&1 | Out-String
+    $onceCode = $LASTEXITCODE
+    if ($onceCode -eq 0) { throw "mode once : code 0 malgré l'échec ($out)" }
+    # mode boucle, coupé après la première tentative
+    $loop = docker compose exec -T -e PG_HOST=127.0.0.1 -e PG_BACKUP_INTERVAL_SECS=2 pg-backup timeout 5 /bin/sh /pg-backup.sh 2>&1 | Out-String
+    if ($loop -notmatch 'ÉCHEC de la sauvegarde' -or $loop -match 'sauvegarde /backups') { throw "mode boucle : $loop" }
+    $after = & $count
+    if ($after -ne $before) { throw "fichiers : $before avant, $after après" }
+    "once : code $onceCode ; boucle : « ÉCHEC » journalisé ; $after fichier(s), aucun ajouté ni supprimé"
 }
 $pgCountSql = "SELECT (SELECT count(*) FROM alert_state) || '/' || (SELECT count(*) FROM audit_log) || '/' || coalesce((SELECT hash FROM audit_log ORDER BY seq DESC LIMIT 1), '-')"
 $pgBefore = Invoke-PgSql 'siem' $pgCountSql

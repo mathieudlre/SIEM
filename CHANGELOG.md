@@ -5,6 +5,11 @@ Les phases 0 à 7 ont été reconstituées à partir de l'historique Git.
 
 ## [Non publié]
 
+### Correctif — sauvegardes PostgreSQL vides annoncées comme réussies
+- Quand PostgreSQL était injoignable (panne du 2026-12-20), `pg-backup.sh` écrivait un fichier `.dump` de **0 octet** et journalisait une réussite : `set -e` est ignoré par `sh` dans une fonction appelée depuis un `if`. Les erreurs de `pg_dump` sont désormais vérifiées explicitement, et chaque fichier est relu (signature `PGDMP`, `pg_restore --list`) avant d'être gardé.
+- La rétention ne s'applique plus qu'après une sauvegarde réussie : une panne longue ne supprime plus la dernière sauvegarde valide.
+- `check_backup.ps1` vérifie le contenu du volume (aucun fichier vide, dernière sauvegarde relisible) au lieu des logs, et provoque un échec de `pg_dump` pour vérifier qu'il est signalé sans fichier. Le même test tourne dans la CI (job `compose`), sans le lab.
+
 ### Correctif — PostgreSQL revient à la version 17
 - La mise à jour automatique vers `postgres:19-alpine` (PR #34) empêchait PostgreSQL de démarrer, même sur une installation neuve : à partir de la 18, l'image attend un volume monté sur `/var/lib/postgresql`, et une base 17 existante exige une migration `pg_upgrade`. Retour à `postgres:17-alpine` (version de la CI) ; Dependabot ne propose plus de version majeure de PostgreSQL (DEBT-28).
 
