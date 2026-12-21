@@ -28,6 +28,7 @@ use uuid::Uuid;
 
 use crate::db;
 use crate::incident_db as idb;
+use crate::search;
 use crate::web::{AppState, audit, csrf, db_error, error, require};
 
 /// Alertes et entrées de timeline d'un incident passées au modèle, au plus
@@ -82,11 +83,21 @@ impl AssistClient {
     }
 
     async fn analyze(&self, kind: &str, context: &Value) -> Result<Value, String> {
+        self.call("/v1/analyze", &json!({"kind": kind, "context": context}))
+            .await
+    }
+
+    async fn search_plan(&self, question: &str) -> Result<Value, String> {
+        self.call("/v1/search-plan", &json!({"question": question}))
+            .await
+    }
+
+    async fn call(&self, path: &str, body: &Value) -> Result<Value, String> {
         let r = self
             .client
-            .post(format!("{}/v1/analyze", self.url))
+            .post(format!("{}{path}", self.url))
             .timeout(Duration::from_secs(300))
-            .json(&json!({"kind": kind, "context": context}))
+            .json(body)
             .send()
             .await
             .map_err(|e| format!("siem-ai injoignable : {e}"))?;
@@ -277,6 +288,114 @@ pub async fn incident(
     .await
 }
 
+/// Longueur maximale d'une question en langage naturel
+const MAX_QUESTION: usize = 300;
+
+#[derive(Deserialize)]
+pub struct AskSearch {
+    question: String,
+}
+
+/// Recherche en langage naturel (lot 12b) : le modèle propose un PLAN (cible,
+/// filtres sur champs autorisés, fenêtre), vérifié par siem-ai puis REVALIDÉ
+/// ici ; siem-api construit et lance lui-même la recherche bornée. Le plan est
+/// renvoyé avec les résultats : l'analyste voit toujours ce qui a été cherché.
+pub async fn search(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<AskSearch>,
+) -> Response {
+    if let Err(r) = csrf(&headers) {
+        return r;
+    }
+    let route = "POST /api/search/assist";
+    let user = match require(&st, &headers, Role::Analyst, route).await {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let question = req.question.trim().to_owned();
+    if question.is_empty() || question.chars().count() > MAX_QUESTION {
+        return error(
+            StatusCode::BAD_REQUEST,
+            &format!("question vide ou trop longue ({MAX_QUESTION} caractères au plus)"),
+        );
+    }
+    let Some(ai) = st.assist.as_ref() else {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "assistant désactivé (profil Compose « ai »)",
+        );
+    };
+    if !ai.limiter.allow(&user.name, Instant::now()) {
+        return error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "quota d'analyses atteint, réessayer dans une minute",
+        );
+    }
+    let mut result = match ai.search_plan(&question).await {
+        Ok(v) => v,
+        Err(e) => {
+            warn!("{e}");
+            json!({"status": "error", "reason": e, "provider": "siem-ai", "context_ids": [], "issues": []})
+        }
+    };
+    let mut results = Value::Null;
+    if result["status"] == "verified" {
+        let checked = serde_json::from_value::<search::SearchPlan>(result["output"].clone())
+            .map_err(|e| e.to_string())
+            .and_then(|p| search::bound_plan(&p, chrono::Utc::now()));
+        match checked {
+            Ok(bounded) => {
+                results = match st.os.search(&bounded).await {
+                    Ok(v) => v,
+                    Err(e) => {
+                        warn!("recherche assistée : {e:#}");
+                        json!({"error": "recherche indisponible"})
+                    }
+                }
+            }
+            Err(e) => {
+                result["status"] = json!("rejected");
+                result["reason"] = json!(format!("plan refusé par siem-api : {e}"));
+            }
+        }
+    }
+    let mut stored = result.clone();
+    stored["output"] = json!({"question": question, "plan": result.get("output")});
+    let id = match store(&st.db, &user.name, "search", Uuid::nil(), &stored).await {
+        Ok(id) => id,
+        Err(e) => return db_error(db::Error::Db(e.into())),
+    };
+    let status = result["status"].as_str().unwrap_or("error").to_owned();
+    audit(
+        &st,
+        Entry::new(
+            &user.name,
+            ActorType::Human,
+            "ai.search",
+            if status == "error" {
+                Outcome::Failure
+            } else {
+                Outcome::Success
+            },
+            ("search", &id.to_string()),
+        )
+        .details(json!({
+            "analysis_id": id,
+            "status": status,
+            "provider": result["provider"],
+            "prompt_version": result["prompt_version"],
+            "total": results["total"],
+        })),
+    )
+    .await;
+    result["id"] = json!(id);
+    result["question"] = json!(question);
+    result["results"] = results;
+    result["generated_by_ai"] = json!(true);
+    Json(result).into_response()
+}
+
 #[derive(Deserialize)]
 pub struct ListParams {
     target: Uuid,
@@ -376,6 +495,18 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(n, 2);
+        // recherche assistée (lot 12b) : sans cible, tracée de la même façon
+        let search = json!({"status": "verified", "provider": "ollama:test", "prompt_version": "search-v1",
+            "context_ids": [], "output": {"question": "q", "plan": {"target": "events"}}, "issues": [], "usage": {}});
+        store(&db.pool, "alice", "search", Uuid::nil(), &search)
+            .await
+            .unwrap();
+        assert!(
+            store(&db.pool, "alice", "autre", target, &search)
+                .await
+                .is_err(),
+            "type d'analyse inconnu accepté"
+        );
         for sql in [
             "UPDATE ai_analysis SET status = 'verified' WHERE id = $1",
             "DELETE FROM ai_analysis WHERE id = $1",

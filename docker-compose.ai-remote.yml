@@ -1,0 +1,29 @@
+# Fournisseur DISTANT optionnel de l'assistant (lot 12b, ADR-0009).
+# DÉSACTIVÉ par défaut : sans ce fichier, siem-ai n'a aucune sortie Internet et
+# appelle le modèle local (Ollama). L'activer est un choix explicite :
+#
+#   docker compose -f docker-compose.yml -f docker-compose.ai-remote.yml --profile ai up -d siem-ai
+#
+# - API « chat completions » compatible OpenAI (AI_REMOTE_URL, AI_REMOTE_MODEL) ;
+# - clé lue dans un secret (AI_REMOTE_KEY dans .env, jamais dans le dépôt) ;
+# - les documents et les questions sont PSEUDONYMISÉS avant l'envoi (adresses IP,
+#   comptes, hôtes, e-mails, domaines) ; un nom propre dans un message libre part
+#   tel quel : voir docs/AI_ENGINE.md, « Fournisseur distant ».
+# - siem-ai rejoint un réseau AVEC sortie (ai-egress), dont il est le seul membre.
+services:
+  siem-ai:
+    environment:
+      - AI_PROVIDER=remote
+      - AI_REMOTE_URL=${AI_REMOTE_URL:?définir AI_REMOTE_URL dans .env (ex. https://api.fournisseur.example/v1)}
+      - AI_REMOTE_MODEL=${AI_REMOTE_MODEL:?définir AI_REMOTE_MODEL dans .env}
+      - AI_REMOTE_KEY_FILE=/run/secrets/ai_remote_key
+    secrets:
+      - ai_remote_key
+    networks: [siem-ai, ai-egress]
+
+networks:
+  ai-egress: {}                 # seul réseau avec sortie de siem-ai, et seulement avec cette surcharge
+
+secrets:
+  ai_remote_key:
+    environment: AI_REMOTE_KEY

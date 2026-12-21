@@ -10,12 +10,18 @@
     <option value="acknowledged">prises en compte</option><option value="in_progress">en cours</option>
     <option value="closed">closes</option>
   </select>
+  <label for="order">Ordre</label>
+  <select id="order"><option value="date" selected>date</option><option value="priority">priorité (ouvertes)</option></select>
   <button id="reload" type="button">Actualiser</button>
 </nav>
 <p id="msg" class="m" role="status"></p>
-<table><thead><tr><th>Date</th><th>Niveau</th><th>Risque</th><th>Règle</th><th>Hôte / source</th><th>Statut</th><th>Assignée à</th><th>Actions</th></tr></thead>
+<table><thead><tr><th>Date</th><th>Niveau</th><th>Risque</th><th>Priorité</th><th>Règle</th><th>Hôte / source</th><th>Statut</th><th>Assignée à</th><th>Actions</th></tr></thead>
 <tbody id="rows"></tbody></table>
 <section id="detail" hidden><h2>Détail</h2><div id="aiassist" class="ai"></div><pre id="doc"></pre></section>
+<h2>Recherche en langage naturel</h2>
+<form id="nlform" class="nl"><label for="nlq" class="note">Le modèle propose un plan de recherche (affiché) ; le SIEM le vérifie et lance lui-même une recherche bornée.</label><br>
+<input id="nlq" maxlength="300" size="70" placeholder="ex. : échecs de connexion de alice depuis 198.51.100.23 ces 6 dernières heures"> <button id="nlgo" type="submit">Chercher</button></form>
+<div id="nlout" class="ai"></div>
 <h2>Incidents</h2>
 <nav>
   <label for="istatus">Statut</label>

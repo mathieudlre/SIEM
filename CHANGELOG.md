@@ -8,6 +8,17 @@ Les phases 0 à 7 ont été reconstituées à partir de l'historique Git.
 ### Correctif — PostgreSQL revient à la version 17
 - La mise à jour automatique vers `postgres:19-alpine` (PR #34) empêchait PostgreSQL de démarrer, même sur une installation neuve : à partir de la 18, l'image attend un volume monté sur `/var/lib/postgresql`, et une base 17 existante exige une migration `pg_upgrade`. Retour à `postgres:17-alpine` (version de la CI) ; Dependabot ne propose plus de version majeure de PostgreSQL (DEBT-28).
 
+### Lot 12b — Priorisation, recherche en langage naturel, fournisseur distant
+#### Ajouté
+- **Priorisation** (`GET /api/alerts/priority`, dès `viewer`) : alertes ouvertes classées par risque × (0,5 + précision passée de la règle), précision lissée sur les verdicts des 90 derniers jours ; chaque priorité est expliquée ; aucun statut ni niveau modifié. Option « priorité » dans l'interface.
+- **Recherche en langage naturel** (`POST /api/search/assist`, dès `analyst`) : le modèle propose un plan (cible, 4 filtres sur une liste de champs autorisés, mots-clés, 1 à 168 h) ; `siem-ai` vérifie que les valeurs viennent de la question ; `siem-api` revalide le plan et lance lui-même une recherche bornée ; plan et résultats affichés ; demandes tracées (`ai_analysis`, `kind = search`) et journalisées (`ai.search`). Migration `20261221000001`.
+- **Fournisseur distant optionnel**, désactivé par défaut : API compatible OpenAI, surcharge `docker-compose.ai-remote.yml` (réseau avec sortie réservé à `siem-ai`, clé en secret) ; documents et questions **pseudonymisés** avant l'envoi, valeurs rétablies après vérification.
+- `scripts/check_search.ps1` (lab) ; 22 tests Python et 6 tests Rust de plus.
+#### Vérifié
+- Lab, 2026-12-21 : 50 alertes classées et expliquées ; une question sur une adresse réelle donne 8 résultats, tous de cette adresse ; une question hostile est refusée ; aucune valeur inventée ; latence du plan de 3 à 14 s.
+#### Limites
+- Pseudonymisation incomplète (noms propres en texte libre, DEBT-29) ; priorisation par règle seulement (DEBT-30) ; fournisseur distant testé uniquement avec un fournisseur simulé.
+
 ### Lot 12a — Assistant SOC
 #### Ajouté
 - **Résumé d'alerte et d'incident** par un modèle **local** (Ollama 0.40.25, `qwen3:4b`, Apache 2.0), profil Compose `ai`, réseau interne sans sortie ; `scripts/pull_model.ps1` installe le modèle (seule étape avec Internet).

@@ -16,6 +16,7 @@ from typing import Callable
 import httpx
 
 from . import guard, prompt
+from .pseudo import Pseudonymizer
 
 Provider = Callable[[list[dict], dict], tuple[str, dict]]
 
@@ -49,23 +50,33 @@ class Ollama:
 
 
 def analyze(kind: str, context: dict, provider: Provider, provider_name: str) -> dict:
-    """Analyse vérifiée, ou rejet motivé ; toujours un résultat traçable."""
+    """Analyse vérifiée, ou rejet motivé ; toujours un résultat traçable.
+
+    Fournisseur distant (``provider.remote``) : documents pseudonymisés avant
+    l'envoi, réponse vérifiée sur les pseudonymes PUIS rétablie (lot 12b).
+    """
     docs = prompt.documents(kind, context)
+    remote = getattr(provider, "remote", False)
     base = {
         "kind": kind, "provider": provider_name, "prompt_version": prompt.PROMPT_VERSION,
-        "context_ids": [d["id"] for d in docs], "usage": {}, "issues": [],
+        "context_ids": [d["id"] for d in docs], "usage": {}, "issues": [], "pseudonymized": remote,
     }
     if not docs:
         return base | {"status": "rejected", "reason": "contexte vide", "latency_ms": 0}
+    pseudo = Pseudonymizer() if remote else None
+    sent = pseudo.apply(docs) if pseudo else docs
     started = time.monotonic()
     try:
-        raw, usage = provider(prompt.messages(kind, docs), guard.OUTPUT_SCHEMA)
+        raw, usage = provider(prompt.messages(kind, sent), guard.OUTPUT_SCHEMA)
     except (httpx.HTTPError, OSError) as e:
         return base | {"status": "error", "reason": f"fournisseur injoignable ({e.__class__.__name__})",
                        "latency_ms": round((time.monotonic() - started) * 1000)}
     latency = round((time.monotonic() - started) * 1000)
     try:
-        output, issues = guard.validate(raw, docs)
+        output, issues = guard.validate(raw, sent)
     except guard.Rejected as e:
         return base | {"status": "rejected", "reason": str(e), "usage": usage, "latency_ms": latency}
+    if pseudo:
+        output, issues = pseudo.restore(output), pseudo.restore(issues)
+        base["pseudonyms"] = len(pseudo.forward)
     return base | {"status": "verified", "output": output, "issues": issues, "usage": usage, "latency_ms": latency}

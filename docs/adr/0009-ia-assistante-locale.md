@@ -47,3 +47,9 @@ Réalisé : [AI_ENGINE.md](../AI_ENGINE.md) §8 à §13. Écarts et précisions 
 - **Vérification en deux temps** : schéma borné imposé à la génération (Ollama), puis contrôle des citations et ancrage des adresses et empreintes dans `siem-ai`. Une réponse invalide est **rejetée** (et tracée) plutôt que marquée « non vérifiée » ; seul un fait non ancré est retiré en gardant le reste.
 - **Modèle** : `qwen3:4b` (Apache 2.0) via Ollama 0.40.25, épinglé par empreinte d'image ; le modèle est téléchargé une fois hors du réseau interne (`scripts/pull_model.ps1`).
 - Reportés au **lot 12b** : recherche en langage naturel, fournisseur distant avec pseudonymisation, priorisation assistée.
+
+### Lot 12b — Priorisation, recherche en langage naturel, fournisseur distant (2026-12-21)
+Réalisé : [AI_ENGINE.md](../AI_ENGINE.md) §14 à §16. Écarts et précisions :
+- **Priorisation sans modèle génératif** : la « priorisation assistée par les verdicts » est un calcul déterministe et explicable (précision lissée de chaque règle sur 90 jours, multipliée au score de risque). Un classifieur entraîné n'apporterait rien de vérifiable avec le volume de verdicts d'un lab ; il reste possible plus tard sur la même table.
+- **Recherche : plan, pas requête** : le modèle ne produit jamais de requête OpenSearch. Il propose un plan structuré sur une liste de champs autorisés, dont les valeurs libres doivent figurer dans la question ; `siem-api` revalide le plan et construit lui-même la recherche, avec les bornes de `GET /api/search`. Le plan est toujours montré à l'analyste.
+- **Fournisseur distant** : désactivé par défaut ; activable seulement avec la surcharge `docker-compose.ai-remote.yml` (réseau avec sortie dédié à `siem-ai`, clé en secret). Documents et questions pseudonymisés avant l'envoi ; limite assumée sur les noms propres en texte libre (DEBT-29).

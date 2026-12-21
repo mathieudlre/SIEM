@@ -493,6 +493,8 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/whoami", get(whoami))
         .route("/api/alerts", get(list_alerts))
+        // Priorisation par les verdicts (lot 12b) : chemin fixe, prioritaire sur {id}
+        .route("/api/alerts/priority", get(crate::priority::list))
         .route("/api/alerts/{id}", get(get_alert))
         .route("/api/alerts/{id}/transition", post(transition))
         .route("/api/alerts/{id}/assign", post(assign))
@@ -500,6 +502,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/alerts/{id}/assist", post(crate::assist::alert))
         .route("/api/incidents/{id}/assist", post(crate::assist::incident))
         .route("/api/ai/analyses", get(crate::assist::list))
+        .route("/api/search/assist", post(crate::assist::search))
         .route("/api/search", get(search))
         .route("/api/audit/verify", get(audit_verify))
         .route(

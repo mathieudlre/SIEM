@@ -11,3 +11,4 @@ body.login form{background:#fff;padding:2rem;border:1px solid #dde1e6;border-rad
 body.login label{display:block;margin:.8rem 0 .3rem}body.login input{width:100%;padding:.45rem;box-sizing:border-box}
 .note{color:#6b7280;font-size:.85rem}.pending_approval{color:#b45309;font-weight:600}.executed{color:#047857}.failed,.rollback_failed{color:#b91c1c}.rolled_back,.rejected,.expired{color:#6b7280}.simulated{color:#2563eb}
 .ai{margin:.6rem 0}.ai .banner{background:#eef2ff;border:1px solid #c7d2fe;padding:.4rem .6rem;font-size:.85rem}.ai .rejected{color:#b91c1c}.ai cite{color:#6b7280;font-style:normal;font-size:.8rem}
+.prio{cursor:help;text-decoration:underline dotted}.nl input{padding:.35rem}

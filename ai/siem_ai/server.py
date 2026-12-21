@@ -19,7 +19,9 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .assist import Ollama, analyze
+from .assist import analyze
+from . import search_plan
+from .remote import provider_from_env
 
 MAX_BODY = 512 * 1024
 BUSY_WAIT_SECS = 5.0
@@ -77,7 +79,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._authorized():
             return
-        if self.path != "/v1/analyze":
+        if self.path not in ("/v1/analyze", "/v1/search-plan"):
             self._reply(404, {"error": "route inconnue"})
             return
         length = int(self.headers.get("Content-Length") or 0)
@@ -86,17 +88,26 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             req = json.loads(self.rfile.read(length))
-            kind, context = req["kind"], req["context"]
-            if kind not in ("alert", "incident") or not isinstance(context, dict):
-                raise ValueError
+            if self.path == "/v1/search-plan":
+                question = req["question"]
+                if not isinstance(question, str):
+                    raise ValueError
+                kind, context = "search", None
+            else:
+                kind, context = req["kind"], req["context"]
+                if kind not in ("alert", "incident") or not isinstance(context, dict):
+                    raise ValueError
         except (ValueError, KeyError, TypeError):
-            self._reply(400, {"error": "attendu : {kind: alert|incident, context: {...}}"})
+            self._reply(400, {"error": "attendu : {kind: alert|incident, context: {...}} ou {question: \"...\"}"})
             return
         if not self.gate.acquire(timeout=BUSY_WAIT_SECS):
             self._reply(503, {"error": "assistant occupé, réessayer"})
             return
         try:
-            result = analyze(kind, context, self.provider, self.provider.name)
+            if kind == "search":
+                result = search_plan.plan(question, self.provider, self.provider.name)
+            else:
+                result = analyze(kind, context, self.provider, self.provider.name)
         finally:
             self.gate.release()
         self._reply(200, result)
@@ -104,7 +115,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def serve(provider=None) -> ThreadingHTTPServer:
     """Démarre l'écoute dans un fil d'exécution ; renvoie le serveur."""
-    Handler.provider = provider or Ollama()
+    Handler.provider = provider or provider_from_env()   # Ollama local par défaut (lot 12b)
     Handler.allowed_client = os.environ.get("AI_ALLOWED_CLIENT", "siem-api")
     host, port = os.environ.get("AI_LISTEN", "0.0.0.0:9110").rsplit(":", 1)
     httpd = ThreadingHTTPServer((host, int(port)), Handler)

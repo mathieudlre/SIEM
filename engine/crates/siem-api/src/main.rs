@@ -15,6 +15,7 @@ mod incident_db;
 mod incident_web;
 mod ingest;
 mod internal;
+mod priority;
 mod search;
 mod soar;
 mod web;

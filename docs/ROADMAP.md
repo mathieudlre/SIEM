@@ -135,7 +135,7 @@ Chaque lot se termine par : tests exécutés et verts, documentation à jour, en
 - **Validation :** jeu étiqueté avec comportements anormaux injectés ; taux de faux positifs mesuré et publié.
 
 ### Lot 12 ✱ — Assistant SOC
-- **Réalisé en partie (lot 12a, 2026-12-20)** : résumés d’alertes et d’incidents par un modèle local, garde-fous (schéma, citations, ancrage), quotas, table `ai_analysis`, audit, évaluation face à l’injection de prompt ; voir [AI_ENGINE.md](AI_ENGINE.md) §8 à §13. **Reste (lot 12b)** : recherche en langage naturel, fournisseur distant avec pseudonymisation, priorisation assistée.
+- **Réalisé (lots 12a et 12b, 2026-12-20 et 2026-12-21)** : résumés d’alertes et d’incidents par un modèle local, garde-fous (schéma, citations, ancrage), quotas, table `ai_analysis`, audit, évaluation face à l’injection de prompt (§8 à §13) ; priorisation par les verdicts, recherche en langage naturel par plan vérifié, fournisseur distant optionnel pseudonymisé (§14 à §16 de [AI_ENGINE.md](AI_ENGINE.md)). Écart : la suite d’évaluation contre le modèle réel ne tourne pas en CI (elle exige le modèle, environ 30 min sur CPU) ; seules ses vérifications scriptées y tournent.
 - **Livrables :** Ollama local (profil `ai`) ; résumé d'alerte et d'incident, explication du score, recherche en langage naturel traduite en **outils paramétrés** ; sorties JSON validées et citations vérifiées ; quotas ; table `ai_analysis` ; fournisseur distant optionnel avec pseudonymisation ; suite d'évaluation (scénarios + injections de prompt) en CI ; priorisation assistée à partir des verdicts.
 - **Validation :** tests d'injection (aucune action, aucune modification) ; taux de citations valides ; latence et coût mesurés.
 

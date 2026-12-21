@@ -29,7 +29,7 @@
 | Enrichissement TI | IP seulement, IOC sans expiration [V] | MISP (décroissance), OpenCTI | Confiance décroissante, types multiples | `valid_until`, décroissance, domaines et hachés | P1 | M | Moyen |
 | ATT&CK | v20.1, révocations gérées [V] | attack-stix-data | — | Rapport de couverture généré | P1 | S | Moyen |
 | Détection d'anomalies / UEBA | **Lots 10 et 11** : nouveau terme et pic (moteur), UEBA ECOD par compte (`siem-ai`) [V] | PyOD (ECOD, IForest), ElastAlert (nouveau terme, pic) | Statistique simple d'abord | Règles « nouveau terme » / « pic » déterministes, puis service UEBA Python hors ligne | P2 | L | Élevé |
-| Assistant SOC / résumé | **Lot 12a** : résumés vérifiés et cités, modèle local, sans effet [V] | Ollama, Sentora, AiSOC | LLM local, traçabilité, validation humaine | Service IA en lecture seule, sorties JSON validées, citations d'événements | P2 | L | Élevé |
+| Assistant SOC / résumé | **Lots 12a et 12b** : résumés vérifiés et cités, recherche en langage naturel par plan vérifié, priorisation par les verdicts, fournisseur distant pseudonymisé (optionnel) [V] | Ollama, Sentora, AiSOC | LLM local, traçabilité, validation humaine | Service IA en lecture seule, sorties JSON validées, citations d'événements | P2 | L | Élevé |
 | Évaluation IA | **Lots 11 et 12a** : UEBA sur données synthétiques, assistant face à 20 injections [V] | autosiem (scénarios d'évaluation) | Jeu d'évaluation versionné | Scénarios synthétiques + tests d'injection de prompt | P2 | M | Moyen |
 | Benchmarks | Aucun [V] | — | Protocole reproductible | Générateur de charge + `docs/BENCHMARKS.md` | P3 | M | Moyen |
 | IaC / Kubernetes | Compose seul [V] | wazuh-kubernetes, OpenTofu | — | Optionnel : manifestes/Helm de démonstration | P3 | L | Faible |
