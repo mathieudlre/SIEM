@@ -21,7 +21,7 @@ siem-sigma.workspace = true
 siem-correlate.workspace = true
 serde.workspace = true
 serde-saphyr.workspace = true
-rpassword = "7.5.5"
+rpassword = "8.0.0"
 
 [lints]
 workspace = true
